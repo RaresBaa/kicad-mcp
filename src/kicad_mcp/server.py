@@ -43,8 +43,12 @@ Which source is used:
 Look before and after you change things: screenshot renders the board, schematic,
 a symbol or a footprint as an image; pass scale=true for a mm grid, coordinates on
 the edges and a scale bar, plus the exact pixel-to-mm mapping in the result.
+screenshot mode=window grabs KiCad's real window instead (dialogs, zoom, markers as
+the user sees them; no scale), falling back to a render when it can't.
 
-Editing a board needs it open in the PCB editor (pcb_open opens it). Each edit tool
+Editing a board needs it open in the PCB editor (pcb_open opens it); only pcb_move
+(without flipping), pcb_lock and pcb_delete also work on a closed .kicad_pcb, written
+straight to the file with no undo. Each edit tool
 is one undo step in KiCad (results give undo_steps; pcb_undo reverts) and nothing is
 saved until pcb_save. Edits don't check clearances: run pcb_drc afterwards, or
 pcb_drc_show to mark the violations in KiCad. pcb_add_footprint is for board-only parts

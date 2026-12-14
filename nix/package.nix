@@ -32,6 +32,7 @@ python3.pkgs.buildPythonApplication {
   build-system = [ python3.pkgs.hatchling ];
   dependencies = [
     python3.pkgs.mcp
+    python3.pkgs.jeepney
     kicad-python
   ];
   pythonRelaxDeps = [ "kicad-python" ];

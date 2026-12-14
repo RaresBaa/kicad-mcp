@@ -1,8 +1,8 @@
 """screenshot: render the board, schematic, a symbol or a footprint as a PNG.
 
-Renders with kicad-cli (a live board via a temp copy), crops, optionally adds a
-mm scale, and returns the pixel-to-mm mapping. Capturing the real KiCad window
-is not implemented yet.
+View mode renders with kicad-cli (a live board via a temp copy), crops, optionally
+adds a mm scale, and returns the pixel-to-mm mapping. Window mode grabs the real
+KiCad window from the desktop instead, and falls back to view mode if it cannot.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from .. import errors
 from ..model.board_file import BoardFile
 from ..model.library import split_lib_id
 from ..server import Image
-from ..services import render
+from ..services import render, winshot
 from ..services.sources import board_file_for_cli, board_model, resolve_board
 from .library import footprint_lib, symbol_lib
 from .schematic import root_schematic
@@ -72,6 +72,10 @@ def register(app) -> None:
     @app.tool(title="Screenshot")
     def screenshot(
         target: Annotated[Target, Field(description="pcb, schematic, symbol, footprint or 3d")] = "pcb",
+        mode: Annotated[Literal["view", "window"], Field(
+            description="view: render the design; window: grab KiCad's window as on screen")] = "view",
+        full_screen: Annotated[bool, Field(
+            description="window: the whole desktop instead of only KiCad's window")] = False,
         path: Annotated[str | None, Field(
             description="Board/schematic/project path; omit for the board open in KiCad")] = None,
         scale: Annotated[bool, Field(
@@ -97,7 +101,20 @@ def register(app) -> None:
         included) cropped to the outline, a region, given refs or the current selection.
         With scale=true the image gets a grid in board millimetres and a scale bar, and
         the result includes mm_per_px and origin_mm to convert pixels to board
-        coordinates exactly."""
+        coordinates exactly.
+
+        mode=window grabs KiCad's real window (the editor for target), showing
+        dialogs, zoom, ratsnest and DRC markers as the user sees them, but without a
+        scale. If that is not possible it falls back to view mode and says why."""
+        fallback = None
+        if mode == "window":
+            try:
+                png, meta = winshot.capture(target, full_screen, width, app.config.rsvg_convert)
+                meta.update({"mode": "window", "target": target,
+                             "note": "window grab: no scale (KiCad 10 cannot report its zoom)"})
+                return [Image(data=png, format="png"), meta]
+            except winshot.Unavailable as e:
+                fallback = str(e)
         with tempfile.TemporaryDirectory(prefix="kicad-mcp-shot-") as tmp:
             tmpdir = Path(tmp)
             if target == "pcb":
@@ -113,6 +130,9 @@ def register(app) -> None:
                 png, meta = _lib_item(app, tmpdir, target, item, path, scale, grid_mm, width)
             else:
                 raise errors.KicadError(errors.INVALID_ARGUMENT, f"unknown target {target}")
+        meta["mode"] = "view"
+        if fallback:
+            meta["window_unavailable"] = fallback
         return [Image(data=png, format="png"), meta]
 
 

@@ -178,3 +178,37 @@ def test_ref_fetch_local_archive(app, cache, tmp_path, monkeypatch):
     out = call(app, "ref_fetch", url="https://github.com/acme/eval")
     assert out["projects"][0]["project"].endswith("hw/eval.kicad_pro")
     assert out["projects"][0]["schematic"] and out["pdfs"][0].endswith("guide.pdf")
+
+
+def test_file_edits_when_kicad_has_the_board_closed(app, demo, tmp_path):
+    from kicad_mcp.backends import sexpr
+    board = demo("pic_programmer") / "pic_programmer.kicad_pcb"
+
+    def pad_angles(ref):
+        root = sexpr.parse(board.read_text()).root
+        fp = next(f for f in root.lists("footprint")
+                  if any(p.value(1) == ref for p in f.lists("property")))
+        rot = (fp.find("at").nums() + [0])[2]
+        return [((p.find("at").nums() + [0, 0])[2] - rot) % 360 for p in fp.lists("pad")]
+
+    rel = pad_angles("U1")
+    out = call(app, "pcb_move", board=str(board), refs=["U1"], to=[120, 60], rotation=90)
+    assert out["source"] == "file" and out["saved"] and out["undo_steps"] == 0
+    assert out["items"][0]["at"] == [120, 60] and out["items"][0]["rotation"] == 90
+    assert pad_angles("U1") == rel  # pads turn with the part
+
+    # KiCad reads the edited file back the same way (its .pos file has y pointing up).
+    pos = tmp_path / "pos.csv"
+    call(app, "fab_export", kind="pos", output=str(pos), board=str(board))
+    row = next(r.split(",") for r in pos.read_text().splitlines() if r.startswith('"U1"'))
+    assert [float(row[3]), abs(float(row[4])), float(row[5])] == [120, 60, 90]
+
+    with pytest.raises(Exception, match="flipping needs the board open"):
+        call(app, "pcb_move", board=str(board), refs=["U1"], side="bottom")
+    assert call(app, "pcb_lock", board=str(board), refs=["U1"])["count"] == 1
+    with pytest.raises(Exception, match="U1 locked"):
+        call(app, "pcb_move", board=str(board), refs=["U1"], by=[1, 0])
+    call(app, "pcb_lock", board=str(board), refs=["U1"], locked=False)
+    gone = call(app, "pcb_delete", board=str(board), refs=["U1"])["deleted"]
+    assert gone[0]["ref"] == "U1"
+    assert call(app, "pcb_overview", board=str(board))["counts"]["footprints"] == 62

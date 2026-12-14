@@ -52,7 +52,10 @@ def pcbnew(tmp_path_factory):
            "GDK_BACKEND": "x11"}  # on Wayland, stay inside Xvfb instead of the user's desktop
     env.pop("WAYLAND_DISPLAY", None)
     board = proj / "pic_programmer.kicad_pcb"
-    proc = subprocess.Popen(["xvfb-run", "-a", "pcbnew", str(board)], env=env,
+    display = root / "display"
+    proc = subprocess.Popen(["xvfb-run", "-a", "-s", "-screen 0 1600x1000x24", "sh", "-c",
+                             'echo "$DISPLAY" > "$0"; exec pcbnew "$1"', str(display), str(board)],
+                            env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             start_new_session=True)
     sock = tmp / "kicad" / "api.sock"
@@ -69,7 +72,7 @@ def pcbnew(tmp_path_factory):
             time.sleep(0.5)
         else:
             pytest.skip("headless pcbnew did not start")
-        yield f"ipc://{sock}", board
+        yield f"ipc://{sock}", board, display.read_text().strip()
     finally:
         os.killpg(proc.pid, 15)
         proc.wait(10)
@@ -256,3 +259,24 @@ def test_save_writes_the_file(app, pcbnew):
     call(app, "pcb_move", refs=["R5"], to=[33.3, 44.4])
     call(app, "pcb_save")
     assert "33.3 44.4" in board.read_text()
+
+
+@pytest.mark.skipif(not (shutil.which("xwininfo") and shutil.which("import")),
+                    reason="needs xwininfo and ImageMagick")
+def test_window_screenshot(app, pcbnew, monkeypatch):
+    # Only the Xvfb display: no compositor, and a session bus that is not there.
+    for var in ("WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE",
+                "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("DISPLAY", pcbnew[2])
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+    result = asyncio.run(app.mcp.call_tool("screenshot", {"mode": "window", "width": 800}))
+    image, meta = result.content[0], json.loads(result.content[1].text)
+    assert image.type == "image"
+    assert meta["backend"] == "x11" and "PCB Editor" in meta["window"]
+    assert 0 < meta["width_px"] <= 800
+
+    monkeypatch.setenv("DISPLAY", ":9999")  # nothing there: falls back to a rendered view
+    result = asyncio.run(app.mcp.call_tool("screenshot", {"mode": "window"}))
+    meta = json.loads(result.content[1].text)
+    assert meta["mode"] == "view" and "x11" in meta["window_unavailable"]

@@ -6,6 +6,7 @@ import shutil
 from typing import Any
 
 from .. import __version__, paths
+from ..services import winshot
 
 
 def register(app) -> None:
@@ -36,5 +37,6 @@ def register(app) -> None:
             "scriptable_live": ["pcb editor"] if ipc.get("connected") else [],
             "file_based": ["schematic", "symbol libraries", "footprint libraries",
                            "project settings", "boards not open in KiCad"],
+            "window_screenshots": winshot.status(),
             "fixes": fixes,
         }

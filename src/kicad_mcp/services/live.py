@@ -26,7 +26,8 @@ def require_live(app, board: str | None) -> BoardSource:
         raise errors.KicadError(
             errors.NO_BOARD_OPEN, f"{src.path.name} is not open in the PCB editor",
             hint="Board edits go through the running PCB editor: call pcb_open, or ask "
-                 "the user to open the board in KiCad")
+                 "the user to open the board in KiCad (pcb_move, pcb_lock and pcb_delete "
+                 "can also edit the closed file)")
     return src
 
 

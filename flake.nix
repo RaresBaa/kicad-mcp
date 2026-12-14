@@ -44,11 +44,11 @@
       devShells = forAllSystems (pkgs:
         let
           kicad-python = self.packages.${pkgs.stdenv.hostPlatform.system}.kicad-python;
-          python = pkgs.python3.withPackages (p: [ p.mcp kicad-python p.pytest p.hatchling ]);
+          python = pkgs.python3.withPackages (p: [ p.mcp p.jeepney kicad-python p.pytest p.hatchling ]);
         in
         {
           default = pkgs.mkShell {
-            packages = [ python pkgs.kicad pkgs.librsvg pkgs.poppler-utils pkgs.freerouting pkgs.xvfb-run pkgs.uv ];
+            packages = [ python pkgs.kicad pkgs.librsvg pkgs.poppler-utils pkgs.freerouting pkgs.xvfb-run pkgs.xwininfo pkgs.imagemagick pkgs.uv ];
             env.UV_PYTHON_DOWNLOADS = "never";
             shellHook = ''export PYTHONPATH="$PWD/src''${PYTHONPATH:+:$PYTHONPATH}"'';
           };
@@ -64,8 +64,8 @@
           integration = pkgs.runCommand "kicad-mcp-integration"
             {
               nativeBuildInputs = [
-                (pkgs.python3.withPackages (p: [ p.mcp packages.kicad-python p.pytest ]))
-                pkgs.kicad pkgs.librsvg pkgs.poppler-utils pkgs.xvfb-run
+                (pkgs.python3.withPackages (p: [ p.mcp p.jeepney packages.kicad-python p.pytest ]))
+                pkgs.kicad pkgs.librsvg pkgs.poppler-utils pkgs.xvfb-run pkgs.xwininfo pkgs.imagemagick
               ];
             } ''
             export HOME=$TMPDIR

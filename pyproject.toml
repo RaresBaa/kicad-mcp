@@ -10,6 +10,7 @@ authors = [{ name = "RaresBaa" }]
 dependencies = [
     "mcp>=1.9,<3",
     "kicad-python>=0.9.3,<0.10",
+    "jeepney>=0.8; sys_platform == 'linux'",
 ]
 
 [project.scripts]

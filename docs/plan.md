@@ -225,7 +225,17 @@ Names are indicative.
   `do_not_show_again` has both `data_collection_prompt` and `update_check_prompt` and
   the library tables exist; on Wayland, `GDK_BACKEND=x11` without `WAYLAND_DISPLAY`
   keeps it inside Xvfb.
-  Still to do in phase 3: screenshot window mode and the offline file fallback.
+  The window-mode screenshot is built for KDE (a KWin script reports the window over
+  DBus via jeepney; spectacle grabs the desktop, cropped with rsvg-convert; a covered
+  KiCad is raised for the grab and focus handed back), Hyprland/sway (grim), GNOME
+  (portal, whole desktop only) and X11/Xvfb/XWayland (xwininfo + import). A locked
+  screen is detected (the grab would show the lock screen) and falls back to view mode.
+  Only KDE and Xvfb are tested; the Hyprland, sway and GNOME paths are untested.
+  Offline file fallback: with a board path that no KiCad has open, `pcb_move` (no
+  flip), `pcb_lock` and `pcb_delete` edit the file through the CST. In the file, pad
+  and text angles include the footprint rotation, and footprint zones are in board
+  coordinates, so a rotation updates both. Checked against kicad-cli's position export.
+  Phase 3 is complete.
 
 ### Symbol libraries / symbol editor (`sym_`)
 - **Read:** `sym_list(lib)`, `sym_get(lib:name)` (pins, units, fields, alternates), `render_symbol`.
@@ -441,7 +451,7 @@ Each phase ends with tests and an updated tool list.
 | 0 | **Spikes** (de-risk), done 2026-12-14 | Package kipy 0.9.3 in Nix and connect to the local 10.0.8. Check whether `ParseAndCreateItemsFromString` works for whole footprints. Measure timeouts and the `AS_BUSY` behaviour, and dump the `RunAction` names. Check whether eeschema notices external file changes, and how lock files behave. Check whether kicad-cli can parse-validate a written file. Compare askiff with our own CST on KiCad demo projects (byte-identical round-trip). | 1–2 days |
 | 1 | **Skeleton + flake + read-only**, read side done 2026-12-14 (HM/NixOS modules pending) | Server, errors, units, profiles, `kicad_status`, project/lib-table discovery, CST round-trip, schematic/board/library **readers**, netlist via kicad-cli, ERC/DRC/exports, all `render_*` tools, `screenshot` in view mode, the flake (package, app, devShell, checks), `.mcp.json` | 1 week |
 | 2 | **Calculators**, done 2026-12-14 | The `calc_` set (17 tools), tested against published examples and exact solutions. Deferred: IPC-6012 class table, coupled-line (Kirschning-Jansen) diff pairs and dispersion, IEC 60664 creepage, scikit-rf cross-checks | 3–4 days |
-| 3 | **Live PCB (IPC)**, editing core done 2026-12-14 | The `pcb_` read/placement/routing/copper/mechanical/view tools, `screenshot` view mode on the live board (visible layers, selection crop) and window mode (KDE/wlroots/GNOME/X11 backends), commits and undo, verify-after-write, DRC via a temp copy and marker injection, offline file fallback for basic edits | 1.5–2 weeks |
+| 3 | **Live PCB (IPC)**, done 2026-12-14 | The `pcb_` read/placement/routing/copper/mechanical/view tools, `screenshot` view mode on the live board (visible layers, selection crop) and window mode (KDE/wlroots/GNOME/X11 backends), commits and undo, verify-after-write, DRC via a temp copy and marker injection, offline file fallback for basic edits | 1.5–2 weeks |
 | 4 | **Schematic editing** | Symbol placement (lib cache, instances, hierarchy paths), label-based `sch_connect`, wires/power/no-connect, bulk fields, annotate, replace, sheets; netlist-verified | 2 weeks |
 | 5 | **Libraries** | `sym_` create/edit with auto-layout and the pin-table importer; `fp_` IPC-7351 generators; lib table management; symbol↔footprint check | 1.5 weeks |
 | 6 | **Flow glue** | `pcb_update_from_schematic` (chosen in phase 0), `prj_check_portable`/`prj_make_portable`, design blocks (`block_*`), `pcb_replicate_layout`, `lib_import_lcsc`/`lib_import_zip`, fab DRC rule presets, `sch_simulate` (ngspice), Freerouting (DSN → SES → IPC commit), `fab_package` presets, parts sourcing, current-capacity and impedance checks on a real board, the HM module with API enablement, the VM live test | 1.5 weeks |

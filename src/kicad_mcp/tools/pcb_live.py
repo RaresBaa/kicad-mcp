@@ -2,7 +2,8 @@
 placement, routing, copper, outline and text, save and undo.
 
 Each edit is one KiCad commit (one undo step) and is read back afterwards; a
-mismatch raises verify_failed.
+mismatch raises verify_failed. For a board no KiCad has open, pcb_move (without
+flipping), pcb_lock and pcb_delete edit the file instead; that has no undo.
 """
 
 from __future__ import annotations
@@ -19,7 +20,9 @@ from pydantic import Field
 
 from .. import errors, paths
 from ..services import live
+from ..services.boardedit import BoardEdit, anchor, is_locked
 from ..services.live import commit, layer_id, layer_name, summary, verify, vec, xy
+from ..model.board_file import BoardFile
 from ..services.sources import resolve_board
 from ..units import mm_to_nm, nm_to_mm
 
@@ -54,6 +57,11 @@ def _kind(item: Any) -> str:
         else name.lower())
 
 
+def _file_ref(node: Any) -> str:
+    from ..services.boardedit import reference
+    return reference(node) if node.head == "footprint" else ""
+
+
 def _side(fp: Any) -> str:
     return "bottom" if layer_name(fp.layer).startswith("B.") else "top"
 
@@ -62,6 +70,22 @@ def register(app) -> None:
     def board_of(board: str | None):
         src = live.require_live(app, board)
         return src, src.board
+
+    def file_target(board: str | None):
+        """The BoardSource when a board path is given that no KiCad has open, else None."""
+        if board is None:
+            return None
+        src = resolve_board(app.ipc, board)
+        return None if src.live else src
+
+    def file_done(src, ed: BoardEdit, refs: list[str], **extra: Any) -> dict[str, Any]:
+        ed.save()
+        model = BoardFile.load(src.path)
+        out: dict[str, Any] = dict(extra)
+        if refs:
+            out["items"] = [model.footprint(r).summary() for r in refs]
+        return {**out, **src.describe(), "saved": True, "undo_steps": 0,
+                "note": "no KiCad has this board open, so the file was edited (no undo)"}
 
     def done(src, items: list[Any] | None = None, **extra: Any) -> dict[str, Any]:
         out: dict[str, Any] = dict(extra)
@@ -340,6 +364,11 @@ def register(app) -> None:
             raise errors.KicadError(errors.INVALID_ARGUMENT, "give to or by, not both")
         if rotation is not None and rotate_by is not None:
             raise errors.KicadError(errors.INVALID_ARGUMENT, "give rotation or rotate_by, not both")
+        if not (to or by) and rotation is None and rotate_by is None and not side:
+            raise errors.KicadError(errors.INVALID_ARGUMENT, "nothing to do",
+                                    hint="give to, by, rotation, rotate_by or side")
+        if (fsrc := file_target(board)) is not None:
+            return file_move(fsrc, refs, to, by, rotation, rotate_by, side, force)
         src, b = board_of(board)
         with app.ipc.mapped():
             fps = live.footprints(b, refs)
@@ -357,10 +386,42 @@ def register(app) -> None:
             rot = rotation if rotation is not None else (
                 fp.orientation.degrees + rotate_by if rotate_by is not None else None)
             targets[r] = (fp, pos, rot)
-        if not delta and rotation is None and rotate_by is None and not side:
-            raise errors.KicadError(errors.INVALID_ARGUMENT, "nothing to do",
-                                    hint="give to, by, rotation, rotate_by or side")
         return place(src, b, targets, side, force, f"move {', '.join(refs)}")
+
+    def file_move(src, refs, to, by, rotation, rotate_by, side, force) -> dict[str, Any]:
+        if side:
+            raise errors.KicadError(errors.UNSUPPORTED, "flipping needs the board open in KiCad",
+                                    hint="call pcb_open first")
+        ed = BoardEdit(src.path)
+        fps = ed.footprints(refs)
+        locked = [r for r, fp in fps.items() if is_locked(fp)]
+        if locked and not force:
+            raise errors.KicadError(errors.INVALID_ARGUMENT, f"{', '.join(locked)} locked",
+                                    hint="pass force=true, or unlock them with pcb_lock")
+        pts = {r: anchor(fp) for r, fp in fps.items()}
+        delta = None
+        if to is not None:
+            delta = [to[0] - sum(p[0] for p in pts.values()) / len(pts),
+                     to[1] - sum(p[1] for p in pts.values()) / len(pts)]
+        elif by is not None:
+            delta = list(by)
+        want = {}
+        for r, fp in fps.items():
+            x, y, a = pts[r]
+            pos = [round(x + delta[0], 6), round(y + delta[1], 6)] if delta else None
+            rot = rotation if rotation is not None else (
+                a + rotate_by if rotate_by is not None else None)
+            ed.place(fp, pos, rot)
+            want[r] = (pos, rot)
+        out = file_done(src, ed, refs)
+        for item in out["items"]:
+            pos, rot = want[item["ref"]]
+            if pos is not None:
+                verify(all(abs(a - b) < 1e-6 for a, b in zip(item["at"], pos)),
+                       f"{item['ref']} position")
+            if rot is not None:
+                verify(live.same_angle(item["rotation"], rot), f"{item['ref']} rotation")
+        return out
 
     @app.tool("edit", title="Arrange footprints in a pattern", idempotent=False)
     def pcb_place(refs: Refs,
@@ -488,6 +549,20 @@ def register(app) -> None:
                  locked: bool = True,
                  board: BoardPath = None) -> dict[str, Any]:
         """Lock (or unlock) footprints and other items so they can't be moved by accident."""
+        if (fsrc := file_target(board)) is not None:
+            ed = BoardEdit(fsrc.path)
+            nodes = list(ed.footprints(refs).values()) if refs else []
+            nodes += ed.items_by_uuid(uuids) if uuids else []
+            if not nodes:
+                raise errors.KicadError(errors.INVALID_ARGUMENT, "give refs or uuids")
+            for n in nodes:
+                ed.set_locked(n, locked)
+            out = file_done(fsrc, ed, refs or [])
+            check = BoardEdit(fsrc.path)
+            again = list(check.footprints(refs).values()) if refs else []
+            again += check.items_by_uuid(uuids) if uuids else []
+            verify(all(is_locked(n) == locked for n in again), "lock state")
+            return {**out, "locked": locked, "count": len(nodes)}
         src, b = board_of(board)
         with app.ipc.mapped():
             items = list(live.footprints(b, refs).values()) if refs else []
@@ -786,7 +861,25 @@ def register(app) -> None:
                    refs: Annotated[list[str] | None, Field(description="Footprints to delete")] = None,
                    board: BoardPath = None) -> dict[str, Any]:
         """Delete items by UUID (from pcb_items, pcb_selection or DRC) and/or footprints
-        by reference. One undo step; pcb_undo brings them back."""
+        by reference. One undo step; pcb_undo brings them back. On a board file no
+        KiCad has open the items are removed from the file (no undo)."""
+        if (fsrc := file_target(board)) is not None:
+            ed = BoardEdit(fsrc.path)
+            nodes = ed.items_by_uuid(uuids) if uuids else []
+            nodes += list(ed.footprints(refs).values()) if refs else []
+            nodes = list({id(n): n for n in nodes}.values())
+            if not nodes:
+                raise errors.KicadError(errors.INVALID_ARGUMENT, "give uuids or refs")
+            gone = [{"type": n.head, "uuid": n.get("uuid") or n.get("tstamp"),
+                     **({"ref": r} if (r := _file_ref(n)) else {})} for n in nodes]
+            for n in nodes:
+                ed.delete(n)
+            out = file_done(fsrc, ed, [])
+            left = BoardEdit(fsrc.path).root
+            ids = {g["uuid"] for g in gone}
+            verify(not any((n.get("uuid") or n.get("tstamp")) in ids for n in left.lists()),
+                   "deletion")
+            return {**out, "deleted": gone}
         src, b = board_of(board)
         with app.ipc.mapped():
             items = live.items_by_id(b, uuids) if uuids else []
