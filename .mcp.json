@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "kicad": {
+      "command": "nix",
+      "args": ["run", ".#", "--", "--profile", "read"]
+    }
+  }
+}

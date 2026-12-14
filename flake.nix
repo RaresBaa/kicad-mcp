@@ -1,0 +1,77 @@
+{
+  description = "kicad-mcp: an MCP server that lets AI agents work with KiCad 10";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+  outputs = { self, nixpkgs, ... }:
+    let
+      lib = nixpkgs.lib;
+      systems = [ "x86_64-linux" "aarch64-linux" ];
+      forAllSystems = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+
+      mkPackages = pkgs:
+        let
+          kicad-python = pkgs.python3.pkgs.callPackage ./nix/kicad-python.nix { };
+          kicad-mcp = pkgs.callPackage ./nix/package.nix { inherit kicad-python; };
+        in
+        {
+          inherit kicad-python kicad-mcp;
+          default = kicad-mcp;
+        };
+    in
+    {
+      packages = forAllSystems mkPackages;
+
+      apps = forAllSystems (pkgs: {
+        default = {
+          type = "app";
+          program = lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.kicad-mcp;
+        };
+      });
+
+      overlays.default = final: prev: {
+        kicad-mcp = final.callPackage ./nix/package.nix {
+          kicad-python = final.python3.pkgs.kicad-python-ipc;
+        };
+        pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
+          (pyfinal: pyprev: {
+            # Not named kicad-python, so nixpkgs' 0.5.0 users are unaffected.
+            kicad-python-ipc = pyfinal.callPackage ./nix/kicad-python.nix { };
+          })
+        ];
+      };
+
+      devShells = forAllSystems (pkgs:
+        let
+          kicad-python = self.packages.${pkgs.stdenv.hostPlatform.system}.kicad-python;
+          python = pkgs.python3.withPackages (p: [ p.mcp kicad-python p.pytest p.hatchling ]);
+        in
+        {
+          default = pkgs.mkShell {
+            packages = [ python pkgs.kicad pkgs.librsvg pkgs.freerouting pkgs.xvfb-run pkgs.uv ];
+            env.UV_PYTHON_DOWNLOADS = "never";
+            shellHook = ''export PYTHONPATH="$PWD/src''${PYTHONPATH:+:$PYTHONPATH}"'';
+          };
+        });
+
+      checks = forAllSystems (pkgs:
+        let packages = self.packages.${pkgs.stdenv.hostPlatform.system}; in
+        {
+          # Builds the package, which runs the unit tests.
+          package = packages.kicad-mcp;
+          # kicad-cli integration tests on KiCad's bundled demo projects.
+          integration = pkgs.runCommand "kicad-mcp-integration"
+            {
+              nativeBuildInputs = [
+                (pkgs.python3.withPackages (p: [ p.mcp packages.kicad-python p.pytest ]))
+                pkgs.kicad pkgs.librsvg
+              ];
+            } ''
+            export HOME=$TMPDIR
+            cp -r ${./.}/. src-copy && chmod -R u+w src-copy && cd src-copy
+            PYTHONPATH=src pytest -q tests/integration
+            touch $out
+          '';
+        });
+    };
+}

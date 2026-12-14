@@ -1,0 +1,122 @@
+"""MCP server entry point: tool registration, profiles, instructions."""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import inspect
+import json
+import logging
+from collections.abc import Callable
+from typing import Any
+
+try:  # mcp >= 2
+    from mcp.server.mcpserver import Image, MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
+except ImportError:  # mcp 1.x
+    from mcp.server.fastmcp import FastMCP as MCPServer, Image  # type: ignore[no-redef]
+    from mcp.server.fastmcp.exceptions import ToolError  # type: ignore[no-redef]
+from mcp.types import ToolAnnotations
+
+from . import __version__, errors
+from .backends.cli import KicadCli
+from .backends.ipc import Ipc
+from .config import Config
+
+log = logging.getLogger("kicad_mcp")
+
+INSTRUCTIONS = """\
+Work with KiCad 10 projects: schematics, PCBs, symbol and footprint libraries,
+checks (ERC/DRC), exports, renders and engineering calculators.
+
+Start with kicad_status (what is running, which editors are scriptable), then
+prj_info on the project. Units are millimetres and degrees everywhere; components
+are addressed by reference (R1) and pins as REF.PIN (U3.7).
+
+Which source is used:
+- A board open in the KiCad PCB editor is read live over KiCad's API (including
+  unsaved edits); otherwise the .kicad_pcb file is read.
+- Schematics and libraries are always read from the files. KiCad 10 has no API for
+  the schematic, symbol or footprint editors, so unsaved edits there are invisible:
+  ask the user to save first.
+
+Look before and after you change things: screenshot renders the board, schematic,
+a symbol or a footprint as an image; pass scale=true for a mm grid, coordinates on
+the edges and a scale bar, plus the exact pixel-to-mm mapping in the result.
+
+Errors come back as {"error": {"code", "message", "hint"}}; follow the hint.
+Editing the KiCad files directly is allowed when no tool fits, but never while the
+file is open in KiCad (prj_info lists open files).
+"""
+
+
+class App:
+    def __init__(self, config: Config) -> None:
+        self.config = config
+        self.cli = KicadCli(config)
+        self.ipc = Ipc(config)
+        self.mcp = MCPServer("kicad", instructions=INSTRUCTIONS)
+        self.registered: list[str] = []
+
+    def tool(self, level: str = "read", *, destructive: bool = False,
+             idempotent: bool = True, title: str | None = None) -> Callable:
+        """Register a tool if the profile allows ``level``; map KicadError to ToolError."""
+
+        def deco(fn: Callable) -> Callable:
+            if not self.config.allows(level):
+                return fn
+
+            @functools.wraps(fn)
+            def wrapper(*args: Any, **kwargs: Any) -> Any:
+                try:
+                    return fn(*args, **kwargs)
+                except errors.KicadError as e:
+                    raise ToolError(json.dumps(e.to_dict())) from None
+
+            # Tool modules use `from __future__ import annotations`; resolve the strings
+            # here so pydantic doesn't look them up in this module.
+            sig = inspect.signature(fn, eval_str=True)
+            wrapper.__signature__ = sig  # type: ignore[attr-defined]
+            wrapper.__annotations__ = {
+                **{n: p.annotation for n, p in sig.parameters.items()},
+                "return": sig.return_annotation}
+            annotations = ToolAnnotations(
+                title=title, readOnlyHint=level == "read", destructiveHint=destructive,
+                idempotentHint=idempotent, openWorldHint=False)
+            # Image tools return [Image, dict]: unstructured content blocks.
+            returns_image = sig.return_annotation is list
+            self.mcp.tool(annotations=annotations,
+                          structured_output=False if returns_image else None)(wrapper)
+            self.registered.append(fn.__name__)
+            return fn
+
+        return deco
+
+
+def build_app(config: Config) -> App:
+    app = App(config)
+    from .tools import calc, fab, library, pcb, project, schematic, screenshot, status
+    for module in (status, project, schematic, pcb, library, fab, screenshot, calc):
+        module.register(app)
+    return app
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="kicad-mcp", description=__doc__)
+    parser.add_argument("--profile", choices=("read", "edit", "full"),
+                        help="tool set to expose (default: $KICAD_MCP_PROFILE or read)")
+    parser.add_argument("--list-tools", action="store_true", help="print tool names and exit")
+    parser.add_argument("--version", action="version", version=f"kicad-mcp {__version__}")
+    args = parser.parse_args(argv)
+    app = build_app(Config.from_env(args.profile))
+    if args.list_tools:
+        print("\n".join(app.registered))
+        return
+    app.mcp.run()
+
+
+__all__ = ["App", "Image", "build_app", "main"]
+
+
+if __name__ == "__main__":
+    main()
