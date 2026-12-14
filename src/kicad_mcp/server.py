@@ -44,6 +44,11 @@ Look before and after you change things: screenshot renders the board, schematic
 a symbol or a footprint as an image; pass scale=true for a mm grid, coordinates on
 the edges and a scale bar, plus the exact pixel-to-mm mapping in the result.
 
+Editing a board needs it open in the PCB editor (pcb_open opens it). Each edit tool
+is one undo step in KiCad (results give undo_steps; pcb_undo reverts) and nothing is
+saved until pcb_save. Edits don't check clearances: run pcb_drc afterwards. Use
+pcb_selection when the user says "this" or "these"; pcb_select points them at items.
+
 Datasheets and reference designs: ds_get follows a part's Datasheet field (URL, file
 or a PDF embedded in the design) and returns a section index with page numbers;
 ds_read gives page text or search hits, ds_page a page image for drawings and
@@ -71,8 +76,9 @@ class App:
 
     def tool(self, level: str = "read", *, destructive: bool = False,
              idempotent: bool = True, title: str | None = None,
-             open_world: bool = False) -> Callable:
-        """Register a tool if the profile allows ``level``; map KicadError to ToolError."""
+             open_world: bool = False, read_only: bool | None = None) -> Callable:
+        """Register a tool if the profile allows ``level``; map KicadError to ToolError.
+        ``read_only=False`` marks a read-level tool that changes only the editor view."""
 
         def deco(fn: Callable) -> Callable:
             if not self.config.allows(level):
@@ -93,7 +99,7 @@ class App:
                 **{n: p.annotation for n, p in sig.parameters.items()},
                 "return": sig.return_annotation}
             annotations = ToolAnnotations(
-                title=title, readOnlyHint=level == "read", destructiveHint=destructive,
+                title=title, readOnlyHint=level == "read" if read_only is None else read_only, destructiveHint=destructive,
                 idempotentHint=idempotent, openWorldHint=open_world)
             # Image tools return [Image, dict]: unstructured content blocks.
             returns_image = sig.return_annotation is list
@@ -107,9 +113,10 @@ class App:
 
 def build_app(config: Config) -> App:
     app = App(config)
-    from .tools import (calc, datasheet, fab, library, pcb, project, schematic, screenshot,
-                        status)
-    for module in (status, project, schematic, pcb, library, fab, screenshot, calc, datasheet):
+    from .tools import (calc, datasheet, fab, library, pcb, pcb_live, project, schematic,
+                        screenshot, status)
+    for module in (status, project, schematic, pcb, pcb_live, library, fab, screenshot, calc,
+                   datasheet):
         module.register(app)
     return app
 

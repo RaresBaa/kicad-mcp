@@ -199,6 +199,20 @@ Names are indicative.
   - `pcb_check_impedance(net_class)`: computes Z0 / Zdiff from the stackup and track geometry.
   - `pcb_length_report(nets|diff pairs)` for length matching.
 - **Variants:** `pcb_variants_*` (KiCad 10 feature).
+- **As built (phase 3, first part):** `pcb_items` (by UUID, type, net, layer, region or
+  hit test at a point), `pcb_selection`, `pcb_select`, `pcb_view`, `pcb_move` (to/by,
+  rotation, side; several refs move as a group), `pcb_place` (row, column, grid,
+  circle), `pcb_place_near` (next to a pin, outside the anchor part), `pcb_align`,
+  `pcb_lock`, `pcb_interactive_move`, `pcb_add_track` (corners or pad to pad with a 45°
+  bend; net and net-class width inferred; SMD pad layer checked), `pcb_add_via`
+  (net-class size), `pcb_set_track_width`, `pcb_add_zone` (defaults to the board
+  outline's box, filled), `pcb_refill_zones`, `pcb_delete`, `pcb_board_outline` (rounded
+  rectangle or polygon), `pcb_add_graphic`, `pcb_add_text`, `pcb_save`, `pcb_undo`,
+  `pcb_redo`, `pcb_revert`, `pcb_open`. Each edit is one KiCad commit and is read back;
+  a flip is a separate undo step because KiCad applies it outside the commit. Results
+  report `undo_steps`. Reads look through every running KiCad for the board.
+  Still to do in phase 3: screenshot window mode, DRC marker injection, footprints from
+  libraries (built as protos), and the offline file fallback.
 
 ### Symbol libraries / symbol editor (`sym_`)
 - **Read:** `sym_list(lib)`, `sym_get(lib:name)` (pins, units, fields, alternates), `render_symbol`.
@@ -295,6 +309,56 @@ Agents get part facts wrong when they work from memory; the datasheet is the sou
   into the user's design (phase 6), datasheet URLs from the parts providers once sourcing
   lands, OCR for scanned PDFs, and the PDF outline (bookmarks) as a second section source.
 
+### Portability, reuse and repeated channels (`prj_`, `block_`, `pcb_replicate_layout`), added 2026-12-14
+Three problems that come up again and again in real projects.
+- **Projects that arrive without their parts.** KiCad's "Archive Project" leaves out the
+  global libraries, so custom symbols, footprints and 3D models go missing on someone
+  else's machine.
+  - `prj_check_portable` lists every symbol, footprint and 3D model the design uses
+    that is not in KiCad's stock libraries, plus absolute paths and environment
+    variables the recipient won't have.
+  - `prj_make_portable` (edit profile) copies those parts into project libraries
+    (`<project>-lib.kicad_sym`, `<project>.pretty`, referenced as `${KIPRJMOD}` in the
+    project lib tables), rewrites the library ids in the schematic and board, embeds 3D
+    models in the board (KiCad 10 embedded files), then runs the check again.
+  - `prj_archive` zips the result, after the check passes.
+- **The same block on several boards** (a buck converter shared by every board of a
+  product). Design blocks in a shared library, by default the user's personal library
+  in git.
+  - `block_save(sheet | selection, library, name)` stores the schematic and its placed
+    and routed layout together.
+  - `block_place(block, project, at)` adds the sheet and, on a live board, its layout.
+  - `block_status(project)` lists the blocks a project uses and whether each copy still
+    matches the library version; `block_sync` updates a copy (the schematic from the
+    file, the layout over IPC), showing the diff first.
+- **Repeated channels routed identically** (Replicate Layout, done natively).
+  - `pcb_replicate_layout(source_sheet, targets | pattern, origin, pitch)` matches the
+    footprints of each copy of a multi-instance hierarchical sheet by symbol path. It
+    copies the source channel's relative placement, rotation, side, tracks, vias and
+    zones to each copy, either at given offsets or in a row or grid.
+  - Running it again after the source channel changes updates the copies; items inside
+    a copy's area that don't belong to the source layout are reported, not deleted.
+
+### Parts, rules and simulation, added 2026-12-14
+- **Personal library:** a `KICAD_MCP_USER_LIB` setting (for example `~/kicad-libs`, kept in
+  git) that imports, blocks and generated parts go to, registered in KiCad's global lib
+  tables once.
+- `lib_import_lcsc(code)` runs easyeda2kicad to fetch a JLCPCB/LCSC part's symbol,
+  footprint and 3D model into the personal library, then shows renders of the symbol and
+  footprint for review. Honours `KICAD_MCP_OFFLINE`.
+- `lib_import_zip(path)` installs a SnapEDA / Ultra Librarian / SamacSys download (which
+  the user fetches, since those sites need a login): finds the KiCad files in the zip,
+  unpacks safely and adds them to the personal library.
+- `prj_fab_rules(preset=jlcpcb|pcbway|oshpark…, layers, copper)` writes the fab's limits
+  as a `.kicad_dru` file plus board design settings, so pcb_drc checks against what the
+  fab can make. `prj_new(template)` starts projects from templates (stackup, net classes,
+  title block).
+- `sch_simulate(analysis=op|tran|ac|dc, …)` exports a SPICE netlist with kicad-cli, runs
+  ngspice in batch mode and returns node values, or traces as numbers and a plot. Parts
+  without a SPICE model are listed rather than guessed.
+- `fab_export(kind=step)` output is meant for the FreeCAD MCP (enclosure work); KiKit
+  panelization and the interactive HTML BOM (opened with show_user) stay in phase 7.
+
 ### Design review (`review_`), phase 7, ideas from kicad-happy
 - `review_power_tree` (regulators, Vout from feedback dividers, loads).
 - `review_decoupling` (caps per IC power pin, distance on the PCB).
@@ -364,10 +428,10 @@ Each phase ends with tests and an updated tool list.
 | 0 | **Spikes** (de-risk), done 2026-12-14 | Package kipy 0.9.3 in Nix and connect to the local 10.0.8. Check whether `ParseAndCreateItemsFromString` works for whole footprints. Measure timeouts and the `AS_BUSY` behaviour, and dump the `RunAction` names. Check whether eeschema notices external file changes, and how lock files behave. Check whether kicad-cli can parse-validate a written file. Compare askiff with our own CST on KiCad demo projects (byte-identical round-trip). | 1–2 days |
 | 1 | **Skeleton + flake + read-only**, read side done 2026-12-14 (HM/NixOS modules pending) | Server, errors, units, profiles, `kicad_status`, project/lib-table discovery, CST round-trip, schematic/board/library **readers**, netlist via kicad-cli, ERC/DRC/exports, all `render_*` tools, `screenshot` in view mode, the flake (package, app, devShell, checks), `.mcp.json` | 1 week |
 | 2 | **Calculators**, done 2026-12-14 | The `calc_` set (17 tools), tested against published examples and exact solutions. Deferred: IPC-6012 class table, coupled-line (Kirschning-Jansen) diff pairs and dispersion, IEC 60664 creepage, scikit-rf cross-checks | 3–4 days |
-| 3 | **Live PCB (IPC)** | The `pcb_` read/placement/routing/copper/mechanical/view tools, `screenshot` view mode on the live board (visible layers, selection crop) and window mode (KDE/wlroots/GNOME/X11 backends), commits and undo, verify-after-write, DRC via a temp copy and marker injection, offline file fallback for basic edits | 1.5–2 weeks |
+| 3 | **Live PCB (IPC)**, editing core done 2026-12-14 | The `pcb_` read/placement/routing/copper/mechanical/view tools, `screenshot` view mode on the live board (visible layers, selection crop) and window mode (KDE/wlroots/GNOME/X11 backends), commits and undo, verify-after-write, DRC via a temp copy and marker injection, offline file fallback for basic edits | 1.5–2 weeks |
 | 4 | **Schematic editing** | Symbol placement (lib cache, instances, hierarchy paths), label-based `sch_connect`, wires/power/no-connect, bulk fields, annotate, replace, sheets; netlist-verified | 2 weeks |
 | 5 | **Libraries** | `sym_` create/edit with auto-layout and the pin-table importer; `fp_` IPC-7351 generators; lib table management; symbol↔footprint check | 1.5 weeks |
-| 6 | **Flow glue** | `pcb_update_from_schematic` (chosen in phase 0), Freerouting (DSN → SES → IPC commit), `fab_package` presets, parts sourcing, current-capacity and impedance checks on a real board, the HM module with API enablement, the VM live test | 1.5 weeks |
+| 6 | **Flow glue** | `pcb_update_from_schematic` (chosen in phase 0), `prj_check_portable`/`prj_make_portable`, design blocks (`block_*`), `pcb_replicate_layout`, `lib_import_lcsc`/`lib_import_zip`, fab DRC rule presets, `sch_simulate` (ngspice), Freerouting (DSN → SES → IPC commit), `fab_package` presets, parts sourcing, current-capacity and impedance checks on a real board, the HM module with API enablement, the VM live test | 1.5 weeks |
 | 7 | **Review + extras** | `review_*`, KiKit panelization, iBOM, SKiDL import, the kicad skill, README | ongoing |
 | 8 | **KiCad 11** | Switch schematic, library and project-open to IPC behind the same tools; add the headless `api-server` (live PCB tools then work without a GUI); drop the SWIG helper | when 11 ships (2027) |
 

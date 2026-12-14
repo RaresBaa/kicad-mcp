@@ -7,7 +7,6 @@ reads use its serialized text, and kicad-cli runs on a temp copy it saves.
 from __future__ import annotations
 
 import contextlib
-import os
 import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -34,22 +33,9 @@ class BoardSource:
         return out
 
 
-def _same_file(a: Path, b: Path) -> bool:
-    try:
-        return a.resolve() == b.resolve() or os.path.samefile(a, b)
-    except OSError:
-        return False
-
-
 def live_board(ipc: Ipc, path: Path | None) -> Any | None:
-    """The kipy Board if pcbnew has ``path`` (or, with path None, any board) open."""
-    from kipy.proto.common.types import DocumentType
-    docs = ipc.call(lambda k: k.get_open_documents(DocumentType.DOCTYPE_PCB))
-    for d in docs:
-        doc_path = Path(d.project.path) / d.board_filename
-        if path is None or _same_file(doc_path, path):
-            return ipc.board()
-    return None
+    """The kipy Board if a running pcbnew has ``path`` (or, with path None, any board) open."""
+    return ipc.find_board(path)
 
 
 def resolve_board(ipc: Ipc, path: str | None) -> BoardSource:

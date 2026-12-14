@@ -59,12 +59,13 @@
         {
           # Builds the package, which runs the unit tests.
           package = packages.kicad-mcp;
-          # kicad-cli integration tests on KiCad's bundled demo projects.
+          # Integration tests on KiCad's bundled demos: kicad-cli, and the live tools
+          # against a headless pcbnew under Xvfb.
           integration = pkgs.runCommand "kicad-mcp-integration"
             {
               nativeBuildInputs = [
                 (pkgs.python3.withPackages (p: [ p.mcp packages.kicad-python p.pytest ]))
-                pkgs.kicad pkgs.librsvg pkgs.poppler-utils
+                pkgs.kicad pkgs.librsvg pkgs.poppler-utils pkgs.xvfb-run
               ];
             } ''
             export HOME=$TMPDIR

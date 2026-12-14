@@ -8,9 +8,11 @@ KiCad 10 behaviour this relies on:
 
 from __future__ import annotations
 
+import contextlib
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any, TypeVar
 
 from .. import errors, paths
@@ -19,6 +21,13 @@ from ..config import Config
 T = TypeVar("T")
 
 CLIENT_NAME = f"kicad-mcp-{os.getpid()}"
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve() or os.path.samefile(a, b)
+    except OSError:
+        return False
 
 
 class Ipc:
@@ -81,45 +90,96 @@ class Ipc:
     # --- calls -----------------------------------------------------------------------
 
     def call(self, fn: Callable[[Any], T], retries: int = 4) -> T:
-        """Run ``fn(kicad)``, retrying while KiCad is busy and mapping kipy errors."""
-        from kipy.errors import ApiError, ConnectionError as KipyConnectionError
+        """Run ``fn(kicad)``, retrying while KiCad is busy or starting, and mapping
+        kipy errors. Only for reads: a retried edit could be applied twice."""
+        from kipy.errors import ApiError
         from kipy.proto.common import ApiStatusCode
 
         delay = 0.1
         for attempt in range(retries + 1):
             kicad = self.connect()
-            try:
-                return fn(kicad)
-            except KipyConnectionError as e:
-                self.reset()
-                if "Timed out" in str(e):
-                    raise errors.KicadError(
-                        errors.TIMEOUT, "KiCad did not answer in time",
-                        hint="KiCad may be showing a modal dialog, which blocks the API; "
-                             "close it and retry") from None
-                raise errors.KicadError(errors.KICAD_NOT_RUNNING, str(e)) from None
-            except ApiError as e:
-                code = getattr(e, "_code", None)
-                raw = getattr(e, "_raw_message", "") or str(e)
-                if code == ApiStatusCode.AS_BUSY and attempt < retries:
-                    time.sleep(delay)
-                    delay *= 2
-                    continue
-                if code == ApiStatusCode.AS_BUSY:
-                    raise errors.KicadError(errors.BUSY, "KiCad is busy",
-                                            hint="Finish the interactive tool in KiCad and retry") from None
-                if "no handler available" in raw:
-                    raise errors.KicadError(
-                        errors.UNSUPPORTED, "KiCad 10 has no API for this editor",
-                        hint="Only the PCB editor is scriptable in KiCad 10; schematic and "
-                             "library tools work on the files instead") from None
-                if "none of the requested IDs" in raw:
-                    raise errors.KicadError(errors.NOT_FOUND, "No items with those IDs") from None
-                if "no board" in raw.lower() or "no document" in raw.lower():
-                    raise errors.KicadError(errors.NO_BOARD_OPEN, raw,
-                                            hint="Open a board in the PCB editor") from None
-                raise errors.KicadError(errors.INVALID_ARGUMENT, raw) from None
+            with self.mapped():
+                try:
+                    return fn(kicad)
+                except ApiError as e:
+                    code = getattr(e, "_code", None)
+                    if code in (ApiStatusCode.AS_BUSY, ApiStatusCode.AS_NOT_READY) \
+                            and attempt < retries:
+                        time.sleep(delay)
+                        delay *= 2
+                        continue
+                    raise
         raise AssertionError("unreachable")
+
+    @contextlib.contextmanager
+    def mapped(self) -> Iterator[None]:
+        """Turn kipy exceptions raised inside the block into KicadError."""
+        from kipy.errors import ApiError, ConnectionError as KipyConnectionError
+        from kipy.proto.common import ApiStatusCode
+
+        try:
+            yield
+        except KipyConnectionError as e:
+            self.reset()
+            if "Timed out" in str(e):
+                raise errors.KicadError(
+                    errors.TIMEOUT, "KiCad did not answer in time",
+                    hint="KiCad may be showing a modal dialog, which blocks the API; "
+                         "close it and retry") from None
+            raise errors.KicadError(errors.KICAD_NOT_RUNNING, str(e)) from None
+        except ApiError as e:
+            code = getattr(e, "_code", None)
+            raw = getattr(e, "_raw_message", "") or str(e)
+            if code in (ApiStatusCode.AS_BUSY, ApiStatusCode.AS_NOT_READY):
+                raise errors.KicadError(
+                    errors.BUSY, "KiCad is busy or still starting",
+                    hint="Finish the interactive tool in KiCad (press Esc there) and retry") from None
+            if "no handler available" in raw:
+                raise errors.KicadError(
+                    errors.UNSUPPORTED, "KiCad 10 has no API for this editor",
+                    hint="Only the PCB editor is scriptable in KiCad 10; schematic and "
+                         "library tools work on the files instead") from None
+            if "none of the requested IDs" in raw:
+                raise errors.KicadError(errors.NOT_FOUND, "No items with those IDs") from None
+            if "already has a commit in progress" in raw:
+                raise errors.KicadError(errors.BUSY, raw) from None
+            if "no board" in raw.lower() or "no document" in raw.lower():
+                raise errors.KicadError(errors.NO_BOARD_OPEN, raw,
+                                        hint="Open a board in the PCB editor") from None
+            raise errors.KicadError(errors.INVALID_ARGUMENT, raw) from None
+
+    def find_board(self, path: Path | None) -> Any | None:
+        """The kipy Board for ``path`` (any board when None), switching to whichever
+        running KiCad has it open."""
+        from kipy.proto.common.types import DocumentType
+
+        def has(kicad: Any) -> bool:
+            for d in kicad.get_open_documents(DocumentType.DOCTYPE_PCB):
+                doc = Path(d.project.path) / d.board_filename
+                if path is None or _same_file(doc, path):
+                    return True
+            return False
+
+        try:
+            if self.call(has):
+                return self.board()
+        except errors.KicadError as e:
+            if e.code not in (errors.KICAD_NOT_RUNNING, errors.UNSUPPORTED):
+                raise
+        from kipy import KiCad
+        for sock in self._candidates():
+            if sock == self._socket:
+                continue
+            try:
+                kicad = KiCad(socket_path=sock, client_name=CLIENT_NAME,
+                              timeout_ms=self.config.api_timeout_ms)
+                if not has(kicad):
+                    continue
+            except Exception:  # noqa: BLE001 - not a PCB editor, or gone
+                continue
+            self._kicad, self._socket = kicad, sock
+            return self.board()
+        return None
 
     # --- common queries --------------------------------------------------------------
 
