@@ -46,8 +46,11 @@ the edges and a scale bar, plus the exact pixel-to-mm mapping in the result.
 
 Editing a board needs it open in the PCB editor (pcb_open opens it). Each edit tool
 is one undo step in KiCad (results give undo_steps; pcb_undo reverts) and nothing is
-saved until pcb_save. Edits don't check clearances: run pcb_drc afterwards. Use
-pcb_selection when the user says "this" or "these"; pcb_select points them at items.
+saved until pcb_save. Edits don't check clearances: run pcb_drc afterwards, or
+pcb_drc_show to mark the violations in KiCad. pcb_add_footprint is for board-only parts
+(holes, fiducials, logos); schematic parts come from Update PCB from Schematic. Use
+pcb_selection when the user says "this" or "these"; pcb_select points them at items,
+pcb_mark leaves review notes on the board as markers.
 
 Datasheets and reference designs: ds_get follows a part's Datasheet field (URL, file
 or a PDF embedded in the design) and returns a section index with page numbers;

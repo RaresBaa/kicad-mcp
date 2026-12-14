@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import time
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -35,10 +36,21 @@ def pcbnew(tmp_path_factory):
     cfg = root / "cfg" / "10.0"
     cfg.mkdir(parents=True)
     (cfg / "kicad_common.json").write_text(json.dumps(
-        {"api": {"enable_server": True}, "do_not_show_again": {"data_collection_prompt": True}}))
+        {"api": {"enable_server": True},
+         "do_not_show_again": {"data_collection_prompt": True, "update_check_prompt": True}}))
+    # Without both prompts answered and the library tables, KiCad opens its setup wizard.
+    from kicad_mcp import paths
+    template = paths.path_vars(None).get(f"KICAD{paths.KICAD_MAJOR}_TEMPLATE_DIR")
+    for table in ("sym-lib-table", "fp-lib-table", "design-block-lib-table"):
+        src = Path(template or "") / table
+        name = table.split("-lib")[0].replace("-", "_")
+        (cfg / table).write_text(src.read_text() if src.is_file() else
+                                 f"({name}_lib_table\n  (version 7)\n)\n")
     tmp = root / "tmp"
     tmp.mkdir()
-    env = {**os.environ, "KICAD_CONFIG_HOME": str(root / "cfg"), "TMPDIR": str(tmp)}
+    env = {**os.environ, "KICAD_CONFIG_HOME": str(root / "cfg"), "TMPDIR": str(tmp),
+           "GDK_BACKEND": "x11"}  # on Wayland, stay inside Xvfb instead of the user's desktop
+    env.pop("WAYLAND_DISPLAY", None)
     board = proj / "pic_programmer.kicad_pcb"
     proc = subprocess.Popen(["xvfb-run", "-a", "pcbnew", str(board)], env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -177,6 +189,66 @@ def test_selection_and_view(app):
     v = call(app, "pcb_view", visible_layers=["F.Cu", "Edge.Cuts"], active_layer="B.Cu",
              zoom="fit")
     assert v["active_layer"] == "B.Cu" and set(v["visible_layers"]) >= {"F.Cu", "Edge.Cuts"}
+
+
+def _local_pads(fp) -> dict[str, tuple[float, float]]:
+    return {p.value(0): tuple(round(v, 4) for v in p.find("at").nums()[:2])
+            for p in fp.lists("pad")}
+
+
+def test_add_footprint_from_library(app, pcbnew):
+    from kicad_mcp.backends import sexpr
+    from kicad_mcp.errors import KicadError
+    from kicad_mcp.model.library import find_lib
+    try:
+        jumper = Path(find_lib("fp", "Jumper", pcbnew[1].parent).path)
+        resistor = Path(find_lib("fp", "Resistor_SMD", pcbnew[1].parent).path)
+    except KicadError:
+        pytest.skip("stock footprint libraries not found")
+    out = call(app, "pcb_add_footprint", footprint="Resistor_SMD:R_0603_1608Metric", ref="R100",
+               at=[200, 40], rotation=30, nets={"1": "GND", "2": "VCC"})
+    item = out["items"][0]
+    assert item["at"] == [200, 40] and item["rotation"] == 30 and item["side"] == "top"
+    assert out["undo_steps"] == 1
+    pads = [p for p in call(app, "pcb_items", types=["pad"], region=[198, 38, 202, 42])["items"]
+            if p["parent_uuid"] == item["uuid"]]
+    assert sorted(p["net"] for p in pads) == ["GND", "VCC"]
+
+    # A custom-pad footprint on the bottom: flipped, still at the requested angle.
+    out = call(app, "pcb_add_footprint", ref="JP100", at=[210, 40], rotation=30, side="bottom",
+               footprint="Jumper:SolderJumper-2_P1.3mm_Bridged2Bar_RoundedPad1.0x1.5mm")
+    item = out["items"][0]
+    assert item["side"] == "bottom" and item["rotation"] == 30 and out["undo_steps"] == 2
+    with pytest.raises(Exception, match="already on the board"):
+        call(app, "pcb_add_footprint", footprint="Resistor_SMD:R_0603_1608Metric", ref="R100",
+             at=[0, 0])
+    with pytest.raises(Exception, match="no pad 3"):
+        call(app, "pcb_add_footprint", footprint="Resistor_SMD:R_0603_1608Metric", ref="R101",
+             at=[0, 0], nets={"3": "GND"})
+
+    # Saved, KiCad stores pads relative to the footprint: they must match the library.
+    call(app, "pcb_save")
+    saved = {next(p.value(1) for p in f.lists("property") if p.value(0) == "Reference"): f
+             for f in sexpr.parse(pcbnew[1].read_text()).root.lists("footprint")}
+    lib_r = sexpr.parse((resistor / "R_0603_1608Metric.kicad_mod").read_text()).root
+    assert _local_pads(saved["R100"]) == _local_pads(lib_r)
+    lib_j = sexpr.parse((jumper / "SolderJumper-2_P1.3mm_Bridged2Bar_RoundedPad1.0x1.5mm"
+                                  ".kicad_mod").read_text()).root
+    mirrored = {k: (x, -y + 0.0) for k, (x, y) in _local_pads(lib_j).items()}
+    assert _local_pads(saved["JP100"]) == mirrored
+    assert saved["JP100"].find("pad").find("primitives") is not None
+
+
+def test_markers(app, pcbnew):
+    out = call(app, "pcb_mark", markers=[{"at": [100, 90], "message": "check this", "severity":
+                                          "error"}, {"at": [101, 90], "message": "and this"}])
+    assert out["added"] == 2
+    assert call(app, "pcb_mark", clear=True)["cleared"] == 2
+    with pytest.raises(Exception, match="needs at"):
+        call(app, "pcb_mark", markers=[{"at": [1], "message": "x"}])
+    first = call(app, "pcb_drc_show")
+    assert first["marked"] == sum(first["by_type"].values())
+    assert call(app, "pcb_drc_show")["cleared"] == first["marked"]
 
 
 def test_save_writes_the_file(app, pcbnew):

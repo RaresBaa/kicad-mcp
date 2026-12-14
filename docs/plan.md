@@ -211,8 +211,21 @@ Names are indicative.
   `pcb_redo`, `pcb_revert`, `pcb_open`. Each edit is one KiCad commit and is read back;
   a flip is a separate undo step because KiCad applies it outside the commit. Results
   report `undo_steps`. Reads look through every running KiCad for the board.
-  Still to do in phase 3: screenshot window mode, DRC marker injection, footprints from
-  libraries (built as protos), and the offline file fallback.
+- **As built (phase 3, second part):** `pcb_add_footprint` builds a `FootprintInstance`
+  from the library `.kicad_mod` (pads incl. custom and chamfered, drills, shapes,
+  texts, fields, 3D models, attributes; pad nets optional). Children go in board
+  coordinates already rotated, since KiCad does not rotate them on create; custom pad
+  primitives stay pad-relative. Checked by saving and comparing the pads with the
+  library. The bottom side is created at 180 − angle and then flipped (KiCad's default
+  flip turns a into 180 − a). `pcb_mark` and `pcb_drc_show` inject DRC markers
+  (`InjectDrcError` works in 10.0.8; markers can't be listed over the API, so ours are
+  remembered per board for clearing, and they are never saved). Injecting leaves the
+  client's commit open unless it runs inside one we push.
+  Headless test KiCad: a fresh config shows the startup wizard unless
+  `do_not_show_again` has both `data_collection_prompt` and `update_check_prompt` and
+  the library tables exist; on Wayland, `GDK_BACKEND=x11` without `WAYLAND_DISPLAY`
+  keeps it inside Xvfb.
+  Still to do in phase 3: screenshot window mode and the offline file fallback.
 
 ### Symbol libraries / symbol editor (`sym_`)
 - **Read:** `sym_list(lib)`, `sym_get(lib:name)` (pins, units, fields, alternates), `render_symbol`.

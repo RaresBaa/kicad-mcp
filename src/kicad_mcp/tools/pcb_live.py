@@ -193,6 +193,95 @@ def register(app) -> None:
             return {"visible_layers": [layer_name(x) for x in b.get_visible_layers()],
                     "active_layer": layer_name(b.get_active_layer()), **src.describe()}
 
+    # --- markers --------------------------------------------------------------------------
+    # KiCad 10 cannot list markers over the API, so the ones added here are remembered
+    # per board to be cleared later. Markers are never saved to the file. Injecting
+    # leaves the client's commit open in KiCad unless it runs inside one we push.
+    marked: dict[str, list[str]] = {}
+
+    def clear_markers(src, b) -> int:
+        from kipy.board_types import KIID
+        ids = marked.pop(str(src.path), [])
+        for i in ids:
+            k = KIID()
+            k.value = i
+            try:
+                b.remove_items_by_id([k])
+            except Exception:  # noqa: BLE001 - already cleared, e.g. by a DRC run in KiCad
+                pass
+        return len(ids)
+
+    def add_marker(src, b, at: list[float], message: str, severity: str,
+                   uuids: list[str]) -> str:
+        from kipy.board_types import KIID
+        from kipy.proto.board import board_commands_pb2 as bc
+        req = bc.InjectDrcError()
+        req.board.CopyFrom(b._doc)
+        req.severity = {"error": bc.DRS_ERROR, "warning": bc.DRS_WARNING}.get(
+            severity, bc.DRS_INFO)
+        req.message = message
+        req.position.x_nm, req.position.y_nm = mm_to_nm(at[0]), mm_to_nm(at[1])
+        for u in uuids:
+            k = KIID()
+            k.value = u
+            req.items.append(k)
+        with app.ipc.mapped():
+            marker = b._kicad.send(req, bc.InjectDrcErrorResponse).marker.value
+        marked.setdefault(str(src.path), []).append(marker)
+        return marker
+
+    @app.tool(title="Mark spots on the board", read_only=False)
+    def pcb_mark(markers: Annotated[list[dict[str, Any]] | None, Field(
+                     description="[{at: [x, y], message, severity: error|warning|info, "
+                                 "uuids: [...]}]")] = None,
+                 clear: Annotated[bool, Field(
+                     description="First remove the markers added earlier")] = False,
+                 board: BoardPath = None) -> dict[str, Any]:
+        """Show review notes to the user as DRC markers in the PCB editor (listed in its
+        DRC window, items highlighted when selected). Not saved to the file."""
+        src, b = board_of(board)
+        for m in markers or []:
+            at = m.get("at")
+            if not (isinstance(at, list) and len(at) == 2) or not m.get("message"):
+                raise errors.KicadError(errors.INVALID_ARGUMENT,
+                                        "each marker needs at: [x, y] and message")
+        cleared = clear_markers(src, b) if clear else 0
+        ids = []
+        if markers:
+            with commit(app, b, "markers"):
+                ids = [add_marker(src, b, m["at"], str(m["message"]),
+                                  m.get("severity", "warning"), list(m.get("uuids") or []))
+                       for m in markers]
+        return {"added": len(ids), "cleared": cleared, "markers": ids, **src.describe()}
+
+    @app.tool(title="Show DRC results in KiCad", read_only=False)
+    def pcb_drc_show(board: BoardPath = None,
+                     severity: Literal["error", "warning", "all"] = "all",
+                     schematic_parity: bool = True) -> dict[str, Any]:
+        """Run DRC on the live board (unsaved edits included) and put a marker on every
+        violation and unconnected item, replacing the markers from the last call."""
+        from ..services.sources import board_file_for_cli
+        src, b = board_of(board)
+        with board_file_for_cli(app.ipc, src) as path:
+            report = app.cli.drc(path, schematic_parity=schematic_parity)
+        cleared = clear_markers(src, b)
+        counts: dict[str, int] = {}
+        with commit(app, b, "DRC markers"):
+            for v in report.get("violations", []) + report.get("unconnected_items", []):
+                if severity != "all" and v.get("severity") != severity:
+                    continue
+                items = v.get("items", [])
+                pos = next((i["pos"] for i in items if i.get("pos")), None)
+                if pos is None:
+                    continue
+                add_marker(src, b, [pos["x"], pos["y"]],
+                           f"{v.get('type')}: {v.get('description')}",
+                           v.get("severity", "warning"),
+                           [i["uuid"] for i in items if i.get("uuid")])
+                counts[v.get("type", "?")] = counts.get(v.get("type", "?"), 0) + 1
+        return {"marked": sum(counts.values()), "by_type": counts, "cleared": cleared,
+                **src.describe()}
+
     # --- placement -------------------------------------------------------------------
 
     def place(src, b, targets: dict[str, tuple[Any, list[float] | None, float | None]],
@@ -425,6 +514,73 @@ def register(app) -> None:
             b.interactive_move([fp.id for fp in fps.values()])
         return {"moving": list(fps), "note": "the user is now placing these in KiCad; "
                 "later calls return 'busy' until they finish", **src.describe()}
+
+    @app.tool("edit", title="Add a footprint from a library", idempotent=False)
+    def pcb_add_footprint(footprint: Annotated[str, Field(
+                              description="Library:Footprint (e.g. Resistor_SMD:R_0603_1608Metric) "
+                                          "or a .kicad_mod path")],
+                          ref: Annotated[str, Field(description="Reference, e.g. H1")],
+                          at: Point,
+                          rotation: Annotated[float, Field(description="Degrees")] = 0,
+                          side: Literal["top", "bottom"] = "top",
+                          value: Annotated[str | None, Field(
+                              description="Defaults to the library's value")] = None,
+                          nets: Annotated[dict[str, str] | None, Field(
+                              description="Pad number -> net name, e.g. {'1': 'GND'}")] = None,
+                          board: BoardPath = None) -> dict[str, Any]:
+        """Put a library footprint on the board, for board-only parts such as mounting
+        holes, fiducials, test points and logos. Parts drawn in the schematic should come
+        in with Update PCB from Schematic instead, or DRC reports them as extra."""
+        from ..model.library import FootprintLibrary, find_lib, split_lib_id
+        from ..services import fpbuild
+        src, b = board_of(board)
+        path = Path(footprint).expanduser()
+        if path.suffix == ".kicad_mod":
+            nickname, file = path.parent.stem, path
+            if not file.is_file():
+                raise errors.KicadError(errors.NOT_FOUND, f"{file} not found")
+        else:
+            nickname, name = split_lib_id(footprint)
+            lib = FootprintLibrary(Path(find_lib("fp", nickname, src.path.parent).path))
+            file = lib.file(name)
+        from ..backends import sexpr
+        try:
+            root = sexpr.parse(file.read_text(encoding="utf-8")).root
+        except (OSError, sexpr.SexprError) as e:
+            raise errors.KicadError(errors.PARSE_FAILED, f"{file.name}: {e}") from None
+        with app.ipc.mapped():
+            if any(live.ref_of(f) == ref for f in b.get_footprints()):
+                raise errors.KicadError(errors.INVALID_ARGUMENT, f"{ref} is already on the board")
+            pad_nets = {pin: live.net(b, n).name for pin, n in (nets or {}).items()}
+        # KiCad's default flip (top-bottom) turns angle a into 180 - a.
+        built = 180 - rotation if side == "bottom" else rotation
+        proto, skipped = fpbuild.build(root, nickname, (mm_to_nm(at[0]), mm_to_nm(at[1])),
+                                       built, ref, value, pad_nets,
+                                       lambda n: layer_id(b, n))
+        from kipy.board_types import FootprintInstance
+        with commit(app, b, f"add {ref}"):
+            created = b.create_items([FootprintInstance(proto)])
+        verify(len(created) == 1, f"{ref} created")
+        steps = 1
+        with app.ipc.mapped():
+            fp = b.get_items_by_id([created[0].id])[0]
+            if side == "bottom":
+                b.flip_items([fp])
+                steps += 1
+                fp = b.get_items_by_id([created[0].id])[0]
+        if side == "bottom" and not live.same_angle(fp.orientation.degrees, rotation):
+            with commit(app, b, f"rotate {ref}"):  # KiCad set to flip left-right
+                fp.orientation = live.angle(rotation)
+                b.update_items([fp])
+            steps += 1
+            with app.ipc.mapped():
+                fp = b.get_items_by_id([created[0].id])[0]
+        verify(live.same_point(fp.position, vec(at)), f"{ref} position")
+        verify(live.same_angle(fp.orientation.degrees, rotation), f"{ref} rotation")
+        verify(_side(fp) == side, f"{ref} side")
+        verify(len(fp.definition.pads) == len(list(root.lists("pad"))), f"{ref} pads")
+        extra = {"skipped": skipped} if skipped else {}
+        return done(src, [fp], undo_steps=steps, footprint=f"{nickname}:{root.value(0)}", **extra)
 
     # --- routing and copper ---------------------------------------------------------------
 
