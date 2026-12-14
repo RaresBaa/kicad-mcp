@@ -153,13 +153,16 @@ Names are indicative.
   - `sch_nets` / `sch_net(name)`: from the kicad-cli netlist, giving pins per net.
   - `sch_pin_net(ref.pin)`.
   - `sch_find(text)`.
-- **Write (high level, the important part):**
+- **Write (high level, the important part):** all checked against kicad-cli's netlist after
+  writing, with the old files put back if KiCad cannot load the result or the connections
+  are not the ones asked for.
   - `sch_place_symbol(lib_id, ref?, value, footprint, at, rotation, mirror, unit, fields)`: copies the lib symbol into `lib_symbols`, generates UUIDs and instances for the right hierarchy path, and auto-places on a grid if `at` is omitted.
   - `sch_connect(pins=[…], net)`: **connects by placing net labels on pin endpoints** (with a short stub wire), so no wire routing is needed. This is robust, readable and verifiable through the netlist.
   - `sch_add_wire(points)`, `sch_add_label(kind=local|global|hier, text, at)`, `sch_add_power(symbol, at|pin)`, `sch_no_connect(pin)`, `sch_add_junction`.
   - `sch_set_fields(refs|filter, {field: value})` for bulk edits such as MPN, LCSC, DNP or footprints.
-  - `sch_move` / `sch_rotate` / `sch_delete(ref|uuid)`.
-  - `sch_add_sheet(name, file, size, pins)` and `sch_add_text` / `sch_add_textbox`.
+  - `sch_move` (also rotates and mirrors) / `sch_delete(ref|uuid)`.
+  - `sch_add_sheet(name, file, size, pins)` and `sch_add_text` (`sch_add_textbox` later).
+  - `prj_create(folder, name)`: a new project with an empty root schematic.
   - `sch_annotate(scope, order, start)` (our own, hierarchy-aware) and `sch_replace_symbol(ref, new_lib_id)` (keeping pin mapping and fields).
 - **Check/export:**
   - `sch_erc` (JSON, grouped and explained).
@@ -236,6 +239,33 @@ Names are indicative.
   and text angles include the footprint rotation, and footprint zones are in board
   coordinates, so a rotation updates both. Checked against kicad-cli's position export.
   Phase 3 is complete.
+
+  **Phase 4 as built.** Schematic edits go through `SchematicEdit`, which loads the
+  whole hierarchy, refuses if any sheet file has a lock, and writes atomically.
+  - **Placement:** library symbols are flattened (`extends` merged onto the parent, units
+    renamed) when copied into `lib_symbols`. A placed symbol gets field positions mapped
+    through its transform, but keeps the field angles, because KiCad turns them when it
+    draws them. Its instance gets one `(path … (reference …))` for every use of its sheet.
+  - **Geometry:** a library point goes through a y flip, then a rotation
+    (counter-clockwise on screen), then the mirror. This was checked on every demo
+    symbol: rotate-then-mirror puts 505 of 530 pins of rotated and mirrored symbols on a
+    wire end or label, where the other orders put about half.
+  - **Auto-placement:** scans a 12.7 mm grid for a spot where the symbol's box (with
+    room for a stub and label on each pin) clears everything else.
+  - **Connections:** `sch_connect` puts a label at the end of a 2.54 mm stub. A local
+    label shows in the netlist as `/<sheet path>/NAME`, with `/` written as `{slash}`.
+    Power symbols stay upright: straight out, or out and then bent toward the symbol's
+    own direction (down for GND).
+  - **Wires:** connect only at their ends, so a wire end on the middle of another wire
+    splits it and adds a junction, as the editor does.
+  - **Moving:** `sch_move` takes along label and power stubs (unbranched wires ending in
+    labels or power symbols). It translates them on a plain move and lays them out again
+    when the part turns. Other wires ending on a pin are stretched.
+  - **Results:** move, delete and replace report every pin whose set of connected pins
+    changed. Sheet pins can be connected as `SHEETNAME.PIN`.
+  - **Not done:** text boxes, bus wiring, and keeping a .bak file. Edits need the
+    schematic closed in KiCad, which cannot reload it in 10.0.
+  Phase 4 is complete.
 
 ### Symbol libraries / symbol editor (`sym_`)
 - **Read:** `sym_list(lib)`, `sym_get(lib:name)` (pins, units, fields, alternates), `render_symbol`.
@@ -452,7 +482,7 @@ Each phase ends with tests and an updated tool list.
 | 1 | **Skeleton + flake + read-only**, read side done 2026-12-14 (HM/NixOS modules pending) | Server, errors, units, profiles, `kicad_status`, project/lib-table discovery, CST round-trip, schematic/board/library **readers**, netlist via kicad-cli, ERC/DRC/exports, all `render_*` tools, `screenshot` in view mode, the flake (package, app, devShell, checks), `.mcp.json` | 1 week |
 | 2 | **Calculators**, done 2026-12-14 | The `calc_` set (17 tools), tested against published examples and exact solutions. Deferred: IPC-6012 class table, coupled-line (Kirschning-Jansen) diff pairs and dispersion, IEC 60664 creepage, scikit-rf cross-checks | 3–4 days |
 | 3 | **Live PCB (IPC)**, done 2026-12-14 | The `pcb_` read/placement/routing/copper/mechanical/view tools, `screenshot` view mode on the live board (visible layers, selection crop) and window mode (KDE/wlroots/GNOME/X11 backends), commits and undo, verify-after-write, DRC via a temp copy and marker injection, offline file fallback for basic edits | 1.5–2 weeks |
-| 4 | **Schematic editing** | Symbol placement (lib cache, instances, hierarchy paths), label-based `sch_connect`, wires/power/no-connect, bulk fields, annotate, replace, sheets; netlist-verified | 2 weeks |
+| 4 | **Schematic editing**, done 2026-12-14 | Symbol placement (lib cache, instances, hierarchy paths), label-based `sch_connect`, wires/power/no-connect, bulk fields, annotate, replace, sheets; netlist-verified | 2 weeks |
 | 5 | **Libraries** | `sym_` create/edit with auto-layout and the pin-table importer; `fp_` IPC-7351 generators; lib table management; symbol↔footprint check | 1.5 weeks |
 | 6 | **Flow glue** | `pcb_update_from_schematic` (chosen in phase 0), `prj_check_portable`/`prj_make_portable`, design blocks (`block_*`), `pcb_replicate_layout`, `lib_import_lcsc`/`lib_import_zip`, fab DRC rule presets, `sch_simulate` (ngspice), Freerouting (DSN → SES → IPC commit), `fab_package` presets, parts sourcing, current-capacity and impedance checks on a real board, the HM module with API enablement, the VM live test | 1.5 weeks |
 | 7 | **Review + extras** | `review_*`, KiKit panelization, iBOM, SKiDL import, the kicad skill, README | ongoing |

@@ -46,6 +46,17 @@ the edges and a scale bar, plus the exact pixel-to-mm mapping in the result.
 screenshot mode=window grabs KiCad's real window instead (dialogs, zoom, markers as
 the user sees them; no scale), falling back to a render when it can't.
 
+Editing a schematic writes the files, so the schematic must be closed in KiCad
+(close the schematic editor or the project first; there is no undo). prj_create starts
+a project. Place parts with sch_place_symbol (lib_search_symbols finds lib_ids; it
+picks a free spot and the next reference unless told), then connect pins by name with
+sch_connect (a net label on a short stub per pin; no wire routing needed),
+sch_add_power (GND, +3V3, …) and sch_no_connect. sch_add_wire draws wires when a real
+wire is wanted. sch_set_fields edits fields in bulk (Footprint, MPN, Datasheet, DNP).
+sch_move drags label stubs along; it and sch_delete/sch_replace_symbol list the pins
+whose connections changed. Every edit is checked against KiCad's netlist and undone
+if KiCad cannot load the result. Run sch_erc and look at a render when done.
+
 Editing a board needs it open in the PCB editor (pcb_open opens it); only pcb_move
 (without flipping), pcb_lock and pcb_delete also work on a closed .kicad_pcb, written
 straight to the file with no undo. Each edit tool
@@ -120,10 +131,10 @@ class App:
 
 def build_app(config: Config) -> App:
     app = App(config)
-    from .tools import (calc, datasheet, fab, library, pcb, pcb_live, project, schematic,
-                        screenshot, status)
-    for module in (status, project, schematic, pcb, pcb_live, library, fab, screenshot, calc,
-                   datasheet):
+    from .tools import (calc, datasheet, fab, library, pcb, pcb_live, project, sch_edit,
+                        schematic, screenshot, status)
+    for module in (status, project, schematic, sch_edit, pcb, pcb_live, library, fab,
+                   screenshot, calc, datasheet):
         module.register(app)
     return app
 

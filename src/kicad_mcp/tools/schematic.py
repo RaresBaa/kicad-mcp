@@ -10,9 +10,11 @@ from typing import Annotated, Any
 from pydantic import Field
 
 from .. import errors, paths
+from ..model.library import symbol_info
 from ..model.netlist import parse_netlist
 from ..model.project import find_project
 from ..model.schematic import Schematic
+from ..services.schedit import symbol_pins
 
 SchPath = Annotated[str, Field(description="Root .kicad_sch, its .kicad_pro, or the project folder")]
 
@@ -80,7 +82,9 @@ def register(app) -> None:
     @app.tool(title="Get schematic symbol")
     def sch_get_symbol(schematic: SchPath, ref: str) -> dict[str, Any]:
         """One symbol in detail: all fields, every unit, and each pin with its name,
-        electrical type and the net it is connected to (from KiCad's netlist)."""
+        electrical type, the net it is on (from KiCad's netlist) and, for placed units,
+        its end point in mm and the direction it points away from the part (degrees,
+        0 right, 90 up)."""
         root = root_schematic(schematic)
         sch = Schematic(root)
         units = sch.find_symbol(ref)
@@ -93,13 +97,50 @@ def register(app) -> None:
         sheet = next(s for s in sch.sheets if s.path == first.sheet_path)
         lib_sym = sch.lib_symbol(sheet.root, first.lib_id)
         if lib_sym is not None:
-            from ..model.library import symbol_info
+            placed = {}
+            for u in units:
+                sh = next(s for s in sch.sheets if s.path == u.sheet_path)
+                node = next(n for n in sh.root.lists("symbol") if n.get("uuid") == u.uuid)
+                for p in symbol_pins(node, lib_sym):
+                    placed.setdefault(p.number, p)
             for p in symbol_info(lib_sym).pins:
+                if p["body_style"] not in (0, 1) or any(x["number"] == p["number"] for x in pins):
+                    continue
+                pl = placed.get(p["number"])
                 pins.append({**{k: p[k] for k in ("number", "name", "type", "unit")},
-                             "net": pin_nets.get(p["number"])})
+                             "net": pin_nets.get(p["number"]),
+                             **({"at": [pl.x, pl.y], "points": pl.out} if pl else {})})
         return {**first.summary(), "fields": first.fields, "uuid": first.uuid,
                 "units_placed": [{"unit": u.unit, "at": u.at, "sheet": u.sheet_path} for u in units],
                 "pins": pins or [{"number": k, "net": v} for k, v in sorted(pin_nets.items())]}
+
+    @app.tool(title="Find in the schematic")
+    def sch_find(schematic: SchPath,
+                 text: Annotated[str, Field(description="Text or glob, case-insensitive")],
+                 ) -> dict[str, Any]:
+        """Search references, field values, labels and text notes on every sheet;
+        returns what matched, where (sheet and mm position)."""
+        sch = Schematic(root_schematic(schematic))
+        pat = text.lower() if any(c in text for c in "*?[") else f"*{text.lower()}*"
+        hits = []
+        for s in sch.symbols():
+            for name, value in s.fields.items():
+                shown = s.reference if name == "Reference" else value
+                if shown and fnmatch.fnmatch(shown.lower(), pat):
+                    hits.append({"kind": "field", "ref": s.reference, "field": name,
+                                 "value": shown, "sheet": s.sheet_path, "at": s.at[:2]})
+        for lab in sch.labels():
+            if fnmatch.fnmatch(lab["text"].lower(), pat):
+                hits.append({"kind": lab["kind"], "value": lab["text"], "sheet": lab["sheet"],
+                             "at": lab["at"]})
+        for sheet in sch.sheets:
+            for kind in ("text", "text_box"):
+                for node in sheet.root.lists(kind):
+                    if fnmatch.fnmatch((node.value(0) or "").lower(), pat):
+                        at = node.find("at") or node.find("start")
+                        hits.append({"kind": kind, "value": node.value(0), "sheet": sheet.path,
+                                     "at": at.nums()[:2] if at else None})
+        return {"count": len(hits), "matches": hits[:200]}
 
     @app.tool(title="Schematic nets")
     def sch_nets(schematic: SchPath,

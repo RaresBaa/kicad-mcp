@@ -12,7 +12,7 @@ from typing import Union
 
 __all__ = [
     "Atom", "SList", "Document", "SexprError", "Sym",
-    "parse", "parse_one", "build", "fmt_num", "quote",
+    "parse", "parse_one", "build", "copy", "fmt_num", "quote",
 ]
 
 
@@ -329,6 +329,28 @@ def parse_one(text: str) -> SList:
     node = lists[0]
     node.pre = ""
     return node
+
+
+def copy(node: SList) -> SList:
+    """A deep copy re-indented to depth 0, ready to append anywhere."""
+    base = node.post[node.post.rindex("\n") + 1:] if "\n" in node.post else ""
+    out = parse_one(node.to_str())
+
+    def dedent(ws: str) -> str:
+        if "\n" not in ws:
+            return ws
+        head, tail = ws[:ws.rindex("\n") + 1], ws[ws.rindex("\n") + 1:]
+        return head + (tail[len(base):] if tail.startswith(base) else tail)
+
+    stack = [out]
+    while stack:
+        n = stack.pop()
+        n.post = dedent(n.post)
+        for item in n.items:
+            item.pre = dedent(item.pre)
+            if isinstance(item, SList):
+                stack.append(item)
+    return out
 
 
 def _atom(value: object, pre: str) -> Atom:

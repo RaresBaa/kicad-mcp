@@ -8,8 +8,6 @@ footprint use board coordinates. A move or rotation keeps all of that consistent
 from __future__ import annotations
 
 import math
-import os
-import tempfile
 from pathlib import Path
 
 from .. import errors, paths
@@ -113,15 +111,7 @@ class BoardEdit:
         if paths.open_in_editor(self.path):
             raise errors.KicadError(errors.FILE_OPEN_IN_EDITOR,
                                     f"{self.path.name} was opened in KiCad meanwhile")
-        fd, tmp = tempfile.mkstemp(prefix=f".{self.path.name}.", dir=self.path.parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-                f.write(text)
-            os.chmod(tmp, self.path.stat().st_mode & 0o777)
-            os.replace(tmp, self.path)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+        paths.write_atomic(self.path, text)
 
 
 def reference(fp: sexpr.SList) -> str:
