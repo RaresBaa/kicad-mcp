@@ -48,7 +48,7 @@
         in
         {
           default = pkgs.mkShell {
-            packages = [ python pkgs.kicad pkgs.librsvg pkgs.freerouting pkgs.xvfb-run pkgs.uv ];
+            packages = [ python pkgs.kicad pkgs.librsvg pkgs.poppler-utils pkgs.freerouting pkgs.xvfb-run pkgs.uv ];
             env.UV_PYTHON_DOWNLOADS = "never";
             shellHook = ''export PYTHONPATH="$PWD/src''${PYTHONPATH:+:$PYTHONPATH}"'';
           };
@@ -64,7 +64,7 @@
             {
               nativeBuildInputs = [
                 (pkgs.python3.withPackages (p: [ p.mcp packages.kicad-python p.pytest ]))
-                pkgs.kicad pkgs.librsvg
+                pkgs.kicad pkgs.librsvg pkgs.poppler-utils
               ];
             } ''
             export HOME=$TMPDIR

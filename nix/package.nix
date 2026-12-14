@@ -1,4 +1,5 @@
-# kicad-mcp, wrapped so kicad-cli, rsvg-convert and freerouting are found.
+# kicad-mcp, wrapped so kicad-cli, rsvg-convert, poppler (PDF text and page images)
+# and freerouting are found.
 # They are *suffixed* to PATH so a user's own KiCad wins: kicad-cli must match the
 # KiCad version the GUI runs.
 {
@@ -6,6 +7,7 @@
   python3,
   kicad,
   librsvg,
+  poppler-utils,
   freerouting,
   makeWrapper,
   kicad-python,
@@ -40,7 +42,7 @@ python3.pkgs.buildPythonApplication {
   enabledTestPaths = [ "tests/unit" ];
 
   makeWrapperArgs = [
-    "--suffix" "PATH" ":" (lib.makeBinPath ([ kicad librsvg ] ++ lib.optional withFreerouting freerouting))
+    "--suffix" "PATH" ":" (lib.makeBinPath ([ kicad librsvg poppler-utils ] ++ lib.optional withFreerouting freerouting))
     "--set-default" "KICAD_MCP_PCBNEW_PYTHON" "${python3.withPackages (p: [ p.kicad ])}/bin/python3"
   ];
 

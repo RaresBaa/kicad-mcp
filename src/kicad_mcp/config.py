@@ -18,6 +18,8 @@ class Config:
     cli_timeout_s: int = 600
     rsvg_convert: str = "rsvg-convert"
     pcbnew_python: str = ""
+    # No network: datasheet and reference-design downloads are refused.
+    offline: bool = False
     extra: dict[str, str] = field(default_factory=dict)
 
     @classmethod
@@ -34,6 +36,7 @@ class Config:
             cli_timeout_s=int(env.get("KICAD_MCP_CLI_TIMEOUT_S", "600")),
             rsvg_convert=env.get("KICAD_MCP_RSVG_CONVERT", "rsvg-convert"),
             pcbnew_python=env.get("KICAD_MCP_PCBNEW_PYTHON", ""),
+            offline=env.get("KICAD_MCP_OFFLINE", "") not in ("", "0", "false", "no"),
         )
 
     def allows(self, level: str) -> bool:

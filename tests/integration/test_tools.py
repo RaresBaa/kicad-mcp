@@ -109,3 +109,72 @@ def test_calc_impedance_from_board_stackup(app, demo):
     assert outer["kind"] == "microstrip" and outer["from_board"]["h"] > 0
     inner = call(app, "calc_impedance", board=board, layer="In1.Cu", w=0.2)
     assert inner["kind"] == "stripline" and 20 < inner["z0_ohm"] < 120
+
+
+@pytest.fixture
+def cache(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    return tmp_path / "cache"
+
+
+needs_poppler = pytest.mark.skipif(shutil.which("pdftotext") is None, reason="needs poppler")
+
+
+@needs_poppler
+def test_datasheet_embedded_in_footprint(app, cache):
+    from conftest import kicad_share
+    project = kicad_share() / "demos" / "vme-wren"
+    d = call(app, "ds_get", footprint="wren:INFINEON_TDA21535", project=str(project))
+    assert d["pages"] > 5 and "kicad-embed://TDA21535.pdf" in d["source"]
+    assert "TDA21535" in d["first_page"] and d["sections"]
+    hits = call(app, "ds_read", doc=d["doc"], query="TDA21535")["hits"]
+    assert hits and hits[0]["snippets"]
+    text = call(app, "ds_read", doc=d["doc"], pages="1-2")["pages"]
+    assert [p["page"] for p in text] == [1, 2]
+    meta, images = call(app, "ds_page", doc=d["doc"], page=1, region=[0, 0, 1, 0.5])
+    png = base64.b64decode(images[0].data)
+    assert png[:4] == b"\x89PNG" and meta["region"] == [0, 0, 1, 0.5]
+    # same content -> same id, served from the cache
+    again = call(app, "ds_get", footprint="wren:INFINEON_TDA21535", project=str(project))
+    assert again["doc"] == d["doc"]
+
+
+@needs_poppler
+def test_datasheet_download_and_landing_page(app, cache):
+    import functools
+    import http.server
+    import threading
+    from conftest import kicad_share
+    src = kicad_share() / "demos" / "vme-wren"
+    d = call(app, "ds_get", footprint="wren:INFINEON_TDA21535", project=str(src))
+    served = cache.parent / "www"
+    served.mkdir()
+    (served / "part.pdf").write_bytes(open(d["pdf"], "rb").read())
+    (served / "product.html").write_text('<html><a href="part.pdf">Datasheet</a></html>')
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(served))
+    handler.log_message = lambda *a: None
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        got = call(app, "ds_get", url=f"{base}/part.pdf")
+        assert got["doc"] == d["doc"]
+        with pytest.raises(Exception, match="part.pdf"):
+            call(app, "ds_get", url=f"{base}/product.html")
+    finally:
+        srv.shutdown()
+
+
+def test_ref_fetch_local_archive(app, cache, tmp_path, monkeypatch):
+    import io
+    import zipfile
+    from kicad_mcp.services import refdesign
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("eval-main/hw/eval.kicad_pro", "{}")
+        z.writestr("eval-main/hw/eval.kicad_sch", "(kicad_sch)")
+        z.writestr("eval-main/docs/guide.pdf", "%PDF")
+    monkeypatch.setattr(refdesign, "download", lambda url, offline, limit: (buf.getvalue(), url))
+    out = call(app, "ref_fetch", url="https://github.com/acme/eval")
+    assert out["projects"][0]["project"].endswith("hw/eval.kicad_pro")
+    assert out["projects"][0]["schematic"] and out["pdfs"][0].endswith("guide.pdf")

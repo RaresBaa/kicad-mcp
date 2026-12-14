@@ -263,6 +263,38 @@ Names are indicative.
 - **Reference data:** `calc_board_class(IPC 6012 class 1–3)` and `calc_galvanic(metal_a, metal_b)`, both as tables.
 - **Licensing:** the project is GPL-3.0-or-later, compatible with KiCad. Formulas are still implemented from published sources and every result includes the formula used, its validity range and warnings (for example "IPC-2221 out of range above 35 A").
 
+### Datasheets and reference designs (`ds_`, `ref_`, `show_user`), built 2026-12-14
+Agents get part facts wrong when they work from memory; the datasheet is the source.
+- `ds_get(ref+schematic | lib_id | footprint | url | path)` follows the Datasheet field:
+  URLs are downloaded (a browser user agent, because many manufacturer sites refuse
+  scripts), local and `${VAR}` paths are read, and PDFs embedded in the design
+  (`kicad-embed://`, base64 + zstd in `embedded_files`) are extracted. Without a usable
+  field it falls back to a PDF embedded in the symbol or footprint. A URL that is a web
+  page returns the PDF links found on it. Bare `www.` values become https; Windows share
+  paths and junk ("~", "Undefined") count as no datasheet.
+- PDFs are cached by content hash with their text (poppler `pdftotext -layout`, so tables
+  stay aligned) and a section index built from heading-like lines: pinout, block diagram,
+  absolute maximum, recommended operating, electrical characteristics, typical
+  performance, description, typical application, layout, package, land pattern,
+  ordering, thermal, register map. Table-of-contents pages are skipped.
+- `ds_read(doc, pages | query)` returns page text or ranked search hits with snippets;
+  `ds_page(doc, page, region)` renders a page or a zoomed region (about 1300 px across by
+  default) for drawings, pinouts and application circuits.
+- `show_user(doc | path, page, find)` opens the PDF at a page with the text highlighted in
+  okular, evince or zathura (`$KICAD_MCP_PDF_VIEWER` overrides), or any file with xdg-open.
+- `ds_save(doc, project)` (edit profile) copies the PDF into `<project>/datasheets/` and
+  returns the `${KIPRJMOD}` value for the Datasheet field.
+- `ref_fetch(url)` downloads a reference design: GitHub/GitLab repository or folder URLs
+  (as codeload/archive zips) or a zip/tar. It unpacks safely (no absolute paths, `..` or
+  links; size and file-count caps) and lists KiCad projects and PDFs, which the read
+  tools, `screenshot` and `ds_get(path=…)` then work on.
+- `KICAD_MCP_OFFLINE=1` refuses all downloads. Datasheet and project text is
+  third-party data: tool results say so, and the server instructions tell agents not to
+  follow instructions found in it.
+- Later: writing the Datasheet field (phase 4), copying a block of a reference schematic
+  into the user's design (phase 6), datasheet URLs from the parts providers once sourcing
+  lands, OCR for scanned PDFs, and the PDF outline (bookmarks) as a second section source.
+
 ### Design review (`review_`), phase 7, ideas from kicad-happy
 - `review_power_tree` (regulators, Vout from feedback dividers, loads).
 - `review_decoupling` (caps per IC power pin, distance on the PCB).
