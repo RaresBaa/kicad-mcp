@@ -44,6 +44,10 @@ Look before and after you change things: screenshot renders the board, schematic
 a symbol or a footprint as an image; pass scale=true for a mm grid, coordinates on
 the edges and a scale bar, plus the exact pixel-to-mm mapping in the result.
 
+calc_* tools are offline calculators (traces, vias, impedance, clearance, E-series
+and small circuits); each result lists its formula, assumptions and warnings.
+calc_impedance with layer= reads the stackup of the board.
+
 Errors come back as {"error": {"code", "message", "hint"}}; follow the hint.
 Editing the KiCad files directly is allowed when no tool fits, but never while the
 file is open in KiCad (prj_info lists open files).

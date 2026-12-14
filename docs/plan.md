@@ -231,6 +231,16 @@ Names are indicative.
 - `bom_cost(qty)`.
 
 ### Calculators (`calc_`), pure Python, unit-aware, return formula + assumptions
+- **As built:** related formulas share a tool to keep the tool list short:
+  `calc_trace_width`, `calc_trace_current`, `calc_trace_resistance`, `calc_fusing_current`,
+  `calc_via` (includes via counts for a current or heat load), `calc_impedance` (all line
+  types; `target` without `w` solves the width; `layer`/`board` take h, εr and t from the
+  stackup), `calc_clearance`, `calc_eseries` (nearest values and colour codes),
+  `calc_divider` (dividers and regulator feedback), `calc_led_resistor`, `calc_filter`
+  (RC/RL/LC), `calc_crystal_caps`, `calc_i2c_pullup`, `calc_attenuator`,
+  `calc_electrical_length` (wavelength, delay, skew budget), `calc_junction_temp`,
+  `calc_galvanic`. IPC-2152 uses a published fit of the generic chart (Figure 5-2) with an
+  optional rise modifier; differential pairs use the empirical 2·Z0·(1 − a·e^(−b·s/h)) forms.
 - **Traces:**
   - `calc_trace_width(current, temp_rise, copper_oz|thickness, layer=external|internal, standard=ipc2152|ipc2221, ambient)` → width.
   - `calc_trace_current(width, …)` → amps.
@@ -320,8 +330,8 @@ Each phase ends with tests and an updated tool list.
 | # | Phase | Contents | Rough size |
 |---|---|---|---|
 | 0 | **Spikes** (de-risk), done 2026-12-14 | Package kipy 0.9.3 in Nix and connect to the local 10.0.8. Check whether `ParseAndCreateItemsFromString` works for whole footprints. Measure timeouts and the `AS_BUSY` behaviour, and dump the `RunAction` names. Check whether eeschema notices external file changes, and how lock files behave. Check whether kicad-cli can parse-validate a written file. Compare askiff with our own CST on KiCad demo projects (byte-identical round-trip). | 1–2 days |
-| 1 | **Skeleton + flake + read-only** | Server, errors, units, profiles, `kicad_status`, project/lib-table discovery, CST round-trip, schematic/board/library **readers**, netlist via kicad-cli, ERC/DRC/exports, all `render_*` tools, `screenshot` in view mode, the flake (package, app, devShell, checks), `.mcp.json` | 1 week |
-| 2 | **Calculators** (can run in parallel with 1) | The full `calc_` set, with tests against published examples and KiCad's calculator outputs | 3–4 days |
+| 1 | **Skeleton + flake + read-only**, read side done 2026-12-14 (HM/NixOS modules pending) | Server, errors, units, profiles, `kicad_status`, project/lib-table discovery, CST round-trip, schematic/board/library **readers**, netlist via kicad-cli, ERC/DRC/exports, all `render_*` tools, `screenshot` in view mode, the flake (package, app, devShell, checks), `.mcp.json` | 1 week |
+| 2 | **Calculators**, done 2026-12-14 | The `calc_` set (17 tools), tested against published examples and exact solutions. Deferred: IPC-6012 class table, coupled-line (Kirschning-Jansen) diff pairs and dispersion, IEC 60664 creepage, scikit-rf cross-checks | 3–4 days |
 | 3 | **Live PCB (IPC)** | The `pcb_` read/placement/routing/copper/mechanical/view tools, `screenshot` view mode on the live board (visible layers, selection crop) and window mode (KDE/wlroots/GNOME/X11 backends), commits and undo, verify-after-write, DRC via a temp copy and marker injection, offline file fallback for basic edits | 1.5–2 weeks |
 | 4 | **Schematic editing** | Symbol placement (lib cache, instances, hierarchy paths), label-based `sch_connect`, wires/power/no-connect, bulk fields, annotate, replace, sheets; netlist-verified | 2 weeks |
 | 5 | **Libraries** | `sym_` create/edit with auto-layout and the pin-table importer; `fp_` IPC-7351 generators; lib table management; symbol↔footprint check | 1.5 weeks |

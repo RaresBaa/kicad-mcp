@@ -9,7 +9,7 @@ that had `api.enable_server = true` and a private `TMPDIR` for the socket.
 
 | Question | Result |
 |---|---|
-| Can kipy 0.9.3 be packaged without a proto toolchain? | Yes: the PyPI wheel ships the compiled `_pb2` modules (`nix/kicad-python.nix`). |
+| Can kipy 0.9.3 be packaged without a proto toolchain? | Yes: the PyPI wheel ships the compiled `_pb2` modules, so the flake installs the wheel as-is. |
 | Does it need pynng 0.9? | No: nixpkgs' pynng 0.8.1 works with `pythonRelaxDeps`. |
 | protobuf | `python3Packages.protobuf5` (5.29.6). |
 | `kipy.proto.board.board_jobs_pb2` | **Fails to import** in 0.9.3: it references `kiapi.common.types.Units`, which the wheel doesn't define. Jobs and exports over IPC are KiCad 11 work, so use kicad-cli. |

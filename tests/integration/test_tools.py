@@ -92,3 +92,20 @@ def test_screenshots(app, demo):
     assert "pic_programmer" in meta["sheets"]
     meta, _ = call(app, "screenshot", target="footprint", item="Resistor_SMD:R_0603_1608Metric", scale=True)
     assert "relative" in meta["coordinates"]
+
+
+def test_calc_tools(app):
+    w = call(app, "calc_trace_width", current=2, copper_oz=2, standard="ipc2221", length_mm=50)
+    assert 0.3 < w["width_mm"] < 0.6 and w["resistance_ohm"] > 0 and "formula" in w
+    z = call(app, "calc_impedance", kind="microstrip", h=1.6, er=4.4, target=50)
+    assert 2.9 < z["w_mm"] < 3.2
+    with pytest.raises(Exception, match="invalid_argument"):
+        call(app, "calc_impedance", kind="stripline", w=0.2)
+
+
+def test_calc_impedance_from_board_stackup(app, demo):
+    board = str(demo("video") / "video.kicad_pcb")
+    outer = call(app, "calc_impedance", board=board, layer="F.Cu", target=50)
+    assert outer["kind"] == "microstrip" and outer["from_board"]["h"] > 0
+    inner = call(app, "calc_impedance", board=board, layer="In1.Cu", w=0.2)
+    assert inner["kind"] == "stripline" and 20 < inner["z0_ohm"] < 120
