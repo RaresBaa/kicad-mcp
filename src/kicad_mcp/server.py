@@ -99,6 +99,11 @@ fetches a part's symbol, footprint and 3D model into the personal library;
 lib_import_zip installs a SnapEDA / Ultra Librarian / SamacSys download the user
 fetched. Both return renders: review them, imported parts can be wrong.
 
+Simulation: sch_simulate runs ngspice on the saved schematic with the models set in
+KiCad's Simulation Model dialog (op, tran, ac or dc; by default the schematic's own
+directive). It lists parts without a model instead of guessing; skip=[...] leaves
+parts such as connectors out. Results give statistics per probe and a plot.
+
 Fabrication: prj_fab_rules makes DRC check against a fab's published limits (jlcpcb,
 pcbway, oshpark); fab_package runs DRC, then zips Gerbers and drill files, and with
 assembly=true writes the BOM and placement files in the fab's columns. Sharing a
@@ -172,8 +177,8 @@ def build_app(config: Config) -> App:
     app = App(config)
     from .tools import (blocks, calc, datasheet, fab, lib_edit, lib_import, library, parts, pcb,
                         pcb_live, pcb_replicate, pcb_route, pcb_sync, portable, project, sch_edit,
-                        schematic, screenshot, status)
-    for module in (status, project, portable, schematic, sch_edit, pcb, pcb_live, pcb_sync,
+                        schematic, screenshot, simulate, status)
+    for module in (status, project, portable, schematic, sch_edit, simulate, pcb, pcb_live, pcb_sync,
                    pcb_route, pcb_replicate, blocks, library, lib_edit, lib_import, fab, parts,
                    screenshot, calc, datasheet):
         module.register(app)

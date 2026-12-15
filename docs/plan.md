@@ -516,7 +516,6 @@ Three problems that come up again and again in real projects.
     clearance errors, all against text on copper, which the DSN export leaves out;
     the result points this out.
 - **Still to do in phase 6:**
-  - `sch_simulate` (ngspice is not in the dev shell yet);
   - current-capacity and impedance checks;
   - the HM module and the VM live test;
   - routing only some nets (Freerouting's command line has no net selection).
@@ -648,6 +647,46 @@ Three problems that come up again and again in real projects.
   overwrite; BOM stock and cost plus `parts_assign` on the cm5_minima demo against a
   canned provider. Checked by hand against the live providers: C8734 imported (48 pins,
   48 pads, model), cm5_minima priced for 10 boards.
+
+### Phase 6, sixth part as built (simulation), 2026-12-15
+- `sch_simulate(schematic, analysis?, start/stop/step, source, points_per_decade,
+  probes?, skip?, points, plot)`, read-level. kicad-cli exports the SPICE netlist with
+  the models from KiCad's Simulation Model dialog; ngspice 45 (now in the dev shell and
+  the package, or `KICAD_MCP_NGSPICE`) runs it in batch mode and writes an ASCII raw
+  file, which is parsed here.
+- **Which analysis:** the arguments; else the schematic's directive (`.tran 1u 10m`);
+  else the first tab of KiCad's simulator workbook (`.wbk`, where most demos keep it);
+  else op. Directives from the project are checked word by word (numbers, `uic`,
+  `dec/oct/lin`, a source name) before they reach the control block. Only op, tran,
+  ac and dc are run.
+- **Safety:** the schematic's own `.control` blocks are dropped (reported), and a
+  model file (or one it includes) with a `.control` block is refused, since `shell`
+  runs commands there. ngspice runs in a temp folder with its own `.spiceinit`
+  (KiCad's compatibility mode, `model_mode` in the project, as `ngbehavior`); the
+  project's files are linked into it because models open data files relative to the
+  working folder (the d_state counter demo), but its `.spiceinit` is not.
+- **No guessing:** KiCad writes `U4 __U4` for a part without a model; those are listed
+  (`no_sim_model`), and `skip=[globs]` leaves parts out of one run explicitly.
+- **Probes:** nets (`/out`, `V(/out)`), differential `V(a,b)`, currents `I(R1)`,
+  `Ic(Q1)` (saved as `@r1[i]`, `@q1[ic]`; subcircuit currents are not available).
+  Default: the traces plotted in the workbook tab (old net names are retried with a
+  leading `/`; expressions such as `P(R15)` are reported as skipped), else up to 8 nets
+  that change, named ones first; constant rails are listed apart.
+- **Results:** op gives every top-level node voltage and source current (subcircuit
+  internals are filtered). tran: min/max (with times), pk-pk, time-weighted mean and
+  RMS, final, and `[window start, min, max]` envelopes, because plain samples alias on
+  periodic signals. ac: start/end gain and phase, peak, -3 dB frequencies, unity-gain
+  frequency and phase there (unwrapped). dc: values at start/end, min/max. The plot is
+  an SVG drawn here (no plotting library), rasterised with rsvg-convert: panels per
+  unit, a log axis and a phase panel for ac, min/max decimation per pixel.
+- **Checked on every KiCad simulation demo:** all simulate except Q17, where kicad-cli
+  itself cannot find two models in the demo's library (reported with a hint).
+- **Tests:** unit (deck parsing, skip, directive checks, values and the `1M` = milli
+  warning, current probes, unsafe includes, raw file, ac/tran statistics, plot);
+  integration on the rectifier (tran from the schematic, op, dc sweep with currents and
+  a differential probe), sallen_key (ac -3 dB near 1 kHz through a subcircuit model),
+  the up-down counter (workbook analysis, data file) and pic_programmer (unmodelled
+  parts listed).
 
 ### Parts, rules and simulation, added 2026-12-14
 - **Personal library:** a `KICAD_MCP_USER_LIB` setting (for example `~/kicad-libs`, kept in

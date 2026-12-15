@@ -23,6 +23,7 @@ CLI_FAILED = "cli_failed"
 CLI_MISSING = "cli_missing"
 PARSE_FAILED = "parse_failed"
 VERSION_MISMATCH = "version_mismatch"
+NO_SIM_MODEL = "no_sim_model"
 
 
 class KicadError(Exception):

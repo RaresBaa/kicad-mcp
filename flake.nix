@@ -48,7 +48,7 @@
         in
         {
           default = pkgs.mkShell {
-            packages = [ python pkgs.kicad pkgs.librsvg pkgs.poppler-utils pkgs.freerouting pkgs.easyeda2kicad pkgs.xvfb-run pkgs.xwininfo pkgs.imagemagick pkgs.uv ];
+            packages = [ python pkgs.kicad pkgs.librsvg pkgs.poppler-utils pkgs.freerouting pkgs.easyeda2kicad pkgs.ngspice pkgs.xvfb-run pkgs.xwininfo pkgs.imagemagick pkgs.uv ];
             env.UV_PYTHON_DOWNLOADS = "never";
             shellHook = ''export PYTHONPATH="$PWD/src''${PYTHONPATH:+:$PYTHONPATH}"'';
           };
