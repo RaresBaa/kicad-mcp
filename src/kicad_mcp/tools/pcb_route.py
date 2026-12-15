@@ -13,6 +13,7 @@ from .. import errors
 from ..backends import router
 from ..services import live
 from ..services.live import commit, layer_id, verify
+from ..services.sources import board_file_for_cli, drc_summary
 from ..units import nm_to_mm
 
 BoardPath = Annotated[str | None, Field(
@@ -35,7 +36,6 @@ def register(app) -> None:
         widths and clearances: the router follows them. Run pcb_drc afterwards."""
         src = live.require_live(app, board)
         b = src.board
-        from ..services.sources import board_file_for_cli
         started = time.monotonic()
         with tempfile.TemporaryDirectory(prefix="kicad-mcp-route-") as tmp:
             dsn, ses = Path(tmp) / "board.dsn", Path(tmp) / "board.ses"
@@ -107,18 +107,10 @@ def register(app) -> None:
         if unknown:
             out["unknown_nets"] = unknown
         if check:
-            with board_file_for_cli(app.ipc, src) as path:
-                report = app.cli.drc(path, schematic_parity=False)
-            by_type: dict[str, int] = {}
-            for v in report.get("violations", []):
-                if v.get("severity") == "error":
-                    by_type[v.get("type", "?")] = by_type.get(v.get("type", "?"), 0) + 1
-            out["drc"] = {"errors": by_type,
-                          "unconnected": len(report.get("unconnected_items", []))}
+            drc = drc_summary(app.cli, app.ipc, src)
+            text = drc.pop("against_text")
+            out["drc"] = drc
             # KiCad's DSN export leaves copper text out, so the router can't avoid it.
-            text = sum(1 for v in report.get("violations", []) if v.get("severity") == "error"
-                       and any(str(i.get("description", "")).startswith("PCB text")
-                               for i in v.get("items", [])))
             if text:
                 out["note"] = (f"{text} DRC error(s) are tracks against text on a copper "
                                "layer, which the router does not see: move the text or "

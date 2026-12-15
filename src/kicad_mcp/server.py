@@ -68,7 +68,9 @@ board in line (new parts land in rows below the board; dry_run=true lists the ch
 first). Use pcb_selection when the user says "this" or "these"; pcb_select points them
 at items, pcb_mark leaves review notes on the board as markers. pcb_autoroute runs
 Freerouting once parts are placed and net class widths and clearances are set; review
-its DRC summary.
+its DRC summary. For repeated channels (copies of one hierarchical sheet), lay out
+and route one, place each copy's anchor part, then pcb_replicate_layout copies the
+placement and routing to the others.
 
 Libraries: lib_create makes a symbol or footprint library and adds it to the
 project's lib table (lib_add/lib_remove manage tables). sym_create draws a box
@@ -153,10 +155,11 @@ class App:
 
 def build_app(config: Config) -> App:
     app = App(config)
-    from .tools import (calc, datasheet, fab, lib_edit, library, pcb, pcb_live, pcb_route,
-                        pcb_sync, portable, project, sch_edit, schematic, screenshot, status)
+    from .tools import (calc, datasheet, fab, lib_edit, library, pcb, pcb_live, pcb_replicate,
+                        pcb_route, pcb_sync, portable, project, sch_edit, schematic, screenshot,
+                        status)
     for module in (status, project, portable, schematic, sch_edit, pcb, pcb_live, pcb_sync,
-                   pcb_route, library, lib_edit, fab, screenshot, calc, datasheet):
+                   pcb_route, pcb_replicate, library, lib_edit, fab, screenshot, calc, datasheet):
         module.register(app)
     return app
 

@@ -516,13 +516,46 @@ Three problems that come up again and again in real projects.
     clearance errors, all against text on copper, which the DSN export leaves out;
     the result points this out.
 - **Still to do in phase 6:**
-  - design blocks and `pcb_replicate_layout`;
+  - design blocks;
   - `lib_import_lcsc` and `lib_import_zip`;
   - `sch_simulate` (ngspice is not in the dev shell yet);
   - parts sourcing;
   - current-capacity and impedance checks;
   - the HM module and the VM live test;
   - routing only some nets (Freerouting's command line has no net selection).
+
+### Phase 6, third part as built (replicate layout), 2026-12-15
+- `pcb_replicate_layout(source, targets?, anchor?, pitch?, columns?, offsets?, routing,
+  force, dry_run, check)` (edit profile).
+  - Copies are matched by symbol path: a footprint's path is the sheet instance UUIDs
+    followed by the symbol UUID, which is the same in every instance of a sheet file. The
+    sheet's depth in `symbol_sheet_name` ("/CH1/" is 1) gives how many UUIDs make up the
+    instance prefix. Default targets are the other sheets with the same sheet file.
+  - Nets map through the matched pads; a source net that lands on two target nets is a
+    conflict, and its items are not copied.
+  - The anchor (default: the part with the most pads) fixes each copy's transform: by
+    default the copy goes where its anchor is now, turned like it; `pitch`/`columns` lay
+    copies in a row or grid, and `offsets` give each one.
+  - The source area is KiCad's placement rule area for the sheet (the multichannel tool
+    makes one) or the box around its footprints. Tracks, arcs, vias, copper zones and
+    keepouts inside it are copied, plus anything on a net only the channel's own parts
+    use (the demo's rule areas leave 20 such items out).
+  - In the copy, items on its mapped nets inside its area, and on its own nets anywhere,
+    are replaced; locked ones are kept; other items there, and footprints in the way, are
+    reported. A copy that would land on the source is refused.
+  - One commit (plus one flip step when parts change side); copied zones are refilled.
+- **API findings (KiCad 10.0.8):**
+  - Changing a footprint's position or orientation over IPC moves its fields and pads
+    with it, but field positions given in the same update win (they are absolute).
+  - `flip_items` mirrors left-right: the orientation becomes 180 − angle. Flip first,
+    then set the absolute orientation.
+  - Zone types: `ZT_COPPER` 1, `ZT_RULE_AREA` 3; placement areas have
+    `rule_area_settings.placement_enabled` and `placement_source` = the sheet path.
+- **Tests:** unit (sheet names, matching, net conflicts, transforms, placement modes,
+  point in polygon); live on KiCad's routed multichannel demo: a dry run over the four
+  channels, restoring a disturbed channel to the exact original layout and routing count,
+  and a copy moved below the board and turned 90° (geometry checked, none of its own nets
+  left unconnected).
 
 ### Parts, rules and simulation, added 2026-12-14
 - **Personal library:** a `KICAD_MCP_USER_LIB` setting (for example `~/kicad-libs`, kept in

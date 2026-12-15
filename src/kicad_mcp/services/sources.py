@@ -110,3 +110,18 @@ def board_file_for_cli(ipc: Ipc, src: BoardSource) -> Iterator[Path]:
                 if not target.exists():
                     target.symlink_to(f)
         yield out
+
+
+def drc_summary(cli: Any, ipc: Ipc, src: BoardSource) -> dict[str, Any]:
+    """DRC errors counted by type, unconnected items, and how many errors are against
+    text on copper (which routing exports leave out)."""
+    with board_file_for_cli(ipc, src) as path:
+        report = cli.drc(path, schematic_parity=False)
+    errs = [v for v in report.get("violations", []) if v.get("severity") == "error"]
+    by_type: dict[str, int] = {}
+    for v in errs:
+        by_type[v.get("type", "?")] = by_type.get(v.get("type", "?"), 0) + 1
+    text = sum(1 for v in errs if any(str(i.get("description", "")).startswith("PCB text")
+                                      for i in v.get("items", [])))
+    return {"errors": by_type, "unconnected": len(report.get("unconnected_items", [])),
+            "against_text": text}
