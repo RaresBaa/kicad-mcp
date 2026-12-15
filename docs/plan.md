@@ -434,6 +434,47 @@ Three problems that come up again and again in real projects.
   - Running it again after the source channel changes updates the copies; items inside
     a copy's area that don't belong to the source layout are reported, not deleted.
 
+### Phase 6, first part as built (fab rules, packages, portability), 2026-12-15
+- **`prj_fab_rules(fab, layers)`:** the presets come from each fab's published
+  capability page (JLCPCB 2 / 4+ layers, PCBWay, OSH Park 2/4/6, read on 2026-12-15;
+  each result cites its source). Track, clearance, via, hole, via ring, hole spacing,
+  edge clearance and silkscreen text go into `board.design_settings.rules` in the
+  .kicad_pro. The PTH annular ring, largest hole, NPTH minimum and pad-hole spacing go
+  into `.kicad_dru` as `fab: <fab> …` rules: earlier `fab:` rules are replaced and the
+  user's own rules are kept. Values a fab doesn't publish (OSH Park text height) are
+  left alone. Net classes below the fab's minimums are reported.
+- **KiCad 10 silently ignores a `.kicad_dru` with any error** (no message, DRC just
+  runs without the custom rules). So every rules file is first run through DRC on a
+  scratch board, together with a canary rule (track width ≥ 100 mm) that must show
+  up in the report, before anything is written.
+- **`fab_package(fab, assembly, force)`:** DRC runs first (with schematic parity),
+  and errors or unrouted items refuse unless `force`. Gerbers are made for the
+  board's copper layers plus mask, paste, silk and edges; drill files are separate
+  PTH/NPTH with Gerber X2 maps; everything goes into one zip. JLCPCB assembly files
+  use the columns from JLCPCB's own sample files (`Comment, Designator, Footprint,
+  JLCPCB Part #` and `Designator, Mid X, Mid Y, Layer, Rotation`, positions as
+  `95.0518mm`, layer Top/Bottom). The part number is read from the LCSC, JLCPCB Part #
+  and similar fields. DNP, excluded-from-BOM and excluded-from-board parts are left
+  out. Lines without a part number and rotation differences are reported.
+- **`prj_check_portable`:** sorts every symbol and footprint library the schematic
+  and board use into project (inside the folder or `${KIPRJMOD}`), stock (under
+  `KICAD10_*_DIR`), custom or missing, and every 3D model into embedded, project,
+  stock, custom, missing or unknown variable. It also flags absolute drawing-sheet
+  paths.
+- **`prj_make_portable`:** symbols are copied from the schematic's own cache, which
+  is exactly what the design uses, flattened. Footprints come from their library
+  files, and 3D models are copied into `<project>-lib.3dshapes/` rather than embedded
+  (simpler, and readable by other tools). The libraries are registered as
+  `${KIPRJMOD}/…`, and lib ids, Footprint fields, cached symbol names and model paths
+  are rewritten. The KiCad netlist must stay the same and the DRC schematic-parity
+  count must not grow; otherwise every file is put back.
+- **`prj_archive`:** zips the folder without backups, autosaves, lock files or
+  `fp-info-cache`. It refuses projects that are not portable unless `force`.
+- **Still to do in phase 6:** `pcb_update_from_schematic` over IPC, Freerouting,
+  design blocks and `pcb_replicate_layout`, `lib_import_lcsc`/`lib_import_zip`,
+  `sch_simulate` (ngspice is not in the dev shell yet), parts sourcing,
+  current-capacity and impedance checks, the HM module and the VM live test.
+
 ### Parts, rules and simulation, added 2026-12-14
 - **Personal library:** a `KICAD_MCP_USER_LIB` setting (for example `~/kicad-libs`, kept in
   git) that imports, blocks and generated parts go to, registered in KiCad's global lib

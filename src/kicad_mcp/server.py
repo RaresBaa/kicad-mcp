@@ -79,6 +79,13 @@ library first. Every library write is loaded by kicad-cli before it replaces the
 file. sym_check compares symbol pins with footprint pads, for one part or every
 part of a schematic. Look at new parts with screenshot target=symbol/footprint.
 
+Fabrication: prj_fab_rules makes DRC check against a fab's published limits (jlcpcb,
+pcbway, oshpark); fab_package runs DRC, then zips Gerbers and drill files, and with
+assembly=true writes the BOM and placement files in the fab's columns. Sharing a
+project: prj_check_portable lists what it needs from outside its folder (custom
+global libraries, 3D models by absolute path); prj_make_portable copies those into
+project libraries; prj_archive zips the project.
+
 Datasheets and reference designs: ds_get follows a part's Datasheet field (URL, file
 or a PDF embedded in the design) and returns a section index with page numbers;
 ds_read gives page text or search hits, ds_page a page image for drawings and
@@ -143,10 +150,10 @@ class App:
 
 def build_app(config: Config) -> App:
     app = App(config)
-    from .tools import (calc, datasheet, fab, lib_edit, library, pcb, pcb_live, project,
-                        sch_edit, schematic, screenshot, status)
-    for module in (status, project, schematic, sch_edit, pcb, pcb_live, library, lib_edit,
-                   fab, screenshot, calc, datasheet):
+    from .tools import (calc, datasheet, fab, lib_edit, library, pcb, pcb_live, portable,
+                        project, sch_edit, schematic, screenshot, status)
+    for module in (status, project, portable, schematic, sch_edit, pcb, pcb_live, library,
+                   lib_edit, fab, screenshot, calc, datasheet):
         module.register(app)
     return app
 
