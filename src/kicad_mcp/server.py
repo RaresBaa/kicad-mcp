@@ -72,6 +72,13 @@ its DRC summary. For repeated channels (copies of one hierarchical sheet), lay o
 and route one, place each copy's anchor part, then pcb_replicate_layout copies the
 placement and routing to the others.
 
+Design blocks reuse a sheet across projects: block_save stores a sheet (and its
+placed, routed layout) in a block library (by default the personal one in
+$KICAD_MCP_USER_LIB); block_place adds it to another schematic as a sheet, then
+pcb_update_from_schematic and block_place_layout put its layout on the board.
+block_status shows which copies differ from the library; block_sync updates one
+(dry_run first).
+
 Libraries: lib_create makes a symbol or footprint library and adds it to the
 project's lib table (lib_add/lib_remove manage tables). sym_create draws a box
 symbol from a pin list or a pin table pasted from the datasheet; sym_edit_pins,
@@ -155,11 +162,11 @@ class App:
 
 def build_app(config: Config) -> App:
     app = App(config)
-    from .tools import (calc, datasheet, fab, lib_edit, library, pcb, pcb_live, pcb_replicate,
+    from .tools import (blocks, calc, datasheet, fab, lib_edit, library, pcb, pcb_live, pcb_replicate,
                         pcb_route, pcb_sync, portable, project, sch_edit, schematic, screenshot,
                         status)
     for module in (status, project, portable, schematic, sch_edit, pcb, pcb_live, pcb_sync,
-                   pcb_route, pcb_replicate, library, lib_edit, fab, screenshot, calc, datasheet):
+                   pcb_route, pcb_replicate, blocks, library, lib_edit, fab, screenshot, calc, datasheet):
         module.register(app)
     return app
 

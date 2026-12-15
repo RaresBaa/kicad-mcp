@@ -516,7 +516,6 @@ Three problems that come up again and again in real projects.
     clearance errors, all against text on copper, which the DSN export leaves out;
     the result points this out.
 - **Still to do in phase 6:**
-  - design blocks;
   - `lib_import_lcsc` and `lib_import_zip`;
   - `sch_simulate` (ngspice is not in the dev shell yet);
   - parts sourcing;
@@ -543,7 +542,8 @@ Three problems that come up again and again in real projects.
   - In the copy, items on its mapped nets inside its area, and on its own nets anywhere,
     are replaced; locked ones are kept; other items there, and footprints in the way, are
     reported. A copy that would land on the source is refused.
-  - One commit (plus one flip step when parts change side); copied zones are refilled.
+  - One commit, plus one flip step when parts change side and one for the zone refill
+    (KiCad records a refill as its own undo step).
 - **API findings (KiCad 10.0.8):**
   - Changing a footprint's position or orientation over IPC moves its fields and pads
     with it, but field positions given in the same update win (they are absolute).
@@ -556,6 +556,54 @@ Three problems that come up again and again in real projects.
   channels, restoring a disturbed channel to the exact original layout and routing count,
   and a copy moved below the board and turned 90° (geometry checked, none of its own nets
   left unconnected).
+
+### Phase 6, fourth part as built (design blocks), 2026-12-15
+- **Format:** KiCad 10's own. A library is a `<name>.kicad_blocks` folder listed in
+  `design-block-lib-table` (global or project, same syntax as the other lib tables, type
+  "KiCad"). Each block is a `<block>.kicad_block` folder with `<block>.kicad_sch`,
+  optionally `<block>.kicad_pcb`, and `<block>.json` (`description`, `keywords`,
+  `fields`). KiCad refuses a block sheet with sub-sheets, and so do we.
+- **Personal library:** `KICAD_MCP_USER_LIB` (a folder, e.g. kept in git). Blocks go to
+  `<folder>/<folder name>.kicad_blocks`, added to the global table on first use.
+- **Link:** a placed block is a hierarchical sheet whose file is a copy of the block's
+  schematic, with a hidden "Design Block" sheet field (`library:block`). Several sheets
+  may share one copy (repeated channels). Block schematics carry no instance data;
+  the project's copy gets references through the normal annotation.
+- **Layout:** the block board holds the sheet's footprints, with symbol paths made
+  relative to the sheet ("/<symbol uuid>"), and the tracks, arcs, vias and zones on nets
+  only those footprints use, plus keepouts around them. Placement rule areas and
+  filled polygons are left out. Applying it reuses the replicate matching (by symbol
+  path below the sheet; nets mapped through pads) and builds API items from the
+  file's nodes, since KiCad 10 cannot parse board text over IPC.
+- Tools:
+  - `block_list(project?, library?, query?)` (read).
+  - `block_save(schematic, sheet, name?, library?, description, keywords, layout,
+    board?, overwrite, link)`: the layout comes from the live board when it is open.
+    With overwrite, the result lists what changed in the library version.
+  - `block_place(schematic, block, name?, file?, at?, parent?)`: adds the sheet with
+    pins for the block's hierarchical labels, then annotates the new instance. An
+    existing copy of the same block is reused only if it still matches.
+  - `block_status(schematic, board)`: per linked sheet, whether its file matches the
+    library (symbols added, removed or changed, library symbols, other items), and how
+    its placement compares with the block layout after a fit on the anchor.
+  - `block_sync(schematic, sheet, dry_run=true)`: replaces the copy with the library
+    version; symbols that stay keep their references, new ones are annotated, and
+    sheet pins that no longer match a label are reported.
+  - `block_place_layout(sheet, block?, at?, rotation?, anchor?, routing, force, dry_run,
+    check)` (live board, after `pcb_update_from_schematic`).
+- **Fixed along the way:** symbols with `(lib_name …)` (cached under that name rather
+  than their lib_id) broke schematic edits; `pcb_replicate_layout` undercounted its
+  undo steps when it refilled zones.
+- **API findings (KiCad 10.0.8):** a footprint field's `at` in the file is relative to
+  the footprint and turns with it, while its angle is absolute, the same angle the API
+  reports. A zone refill is a separate undo step.
+- **Tests:** unit (instance stripping, sheet pins, schematic diff, merge keeping
+  references, layout extraction in both net styles, field poses); files: save CH1 of the
+  multichannel demo, place it twice in a new project (one shared file, distinct
+  references), edit the library, status shows the value change, sync restores "up to
+  date" with the references kept; live: lay out a disturbed CH2 from the block (exact
+  footprint and reference-text poses, same routing count), a moved and turned copy, and
+  copper zones and keepouts with their settings.
 
 ### Parts, rules and simulation, added 2026-12-14
 - **Personal library:** a `KICAD_MCP_USER_LIB` setting (for example `~/kicad-libs`, kept in

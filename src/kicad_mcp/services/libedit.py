@@ -213,7 +213,7 @@ def table_uri(path: Path, scope: str, project_dir: Path | None) -> str:
 
 
 def _load_table(file: Path, kind: str) -> sexpr.Document:
-    head = f"{kind}_lib_table"
+    head = f"{kind.replace('-', '_')}_lib_table"
     if not file.exists():
         if kind and file.parent == paths.config_dir():
             # A first-run global table: keep KiCad's own libraries reachable.

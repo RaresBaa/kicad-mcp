@@ -139,8 +139,8 @@ def register(app) -> None:
         copy stays where its anchor part is now, turned like it: place each copy's anchor
         first, or give pitch or offsets. Running it again after the source changes
         updates the copies: their old tracks on the copy's nets inside its area are
-        replaced; anything else there is reported, not deleted. One undo step (two
-        when parts change side); nothing is saved until pcb_save."""
+        replaced; anything else there is reported, not deleted. One or more undo steps
+        (undo_steps in the result); nothing is saved until pcb_save."""
         if pitch is not None and offsets is not None:
             raise errors.KicadError(errors.INVALID_ARGUMENT, "give pitch or offsets, not both")
         src = live.require_live(app, board)
@@ -323,6 +323,7 @@ def register(app) -> None:
         if any(type(i).__name__ == "Zone" and i.proto.type == _zone_types()[0] for i in add):
             with app.ipc.mapped():
                 b.refill_zones()
+            steps += 1  # the refill is an undo step of its own
         out["changed"] = True
         if check:
             drc = drc_summary(app.cli, app.ipc, src)

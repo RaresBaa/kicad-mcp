@@ -85,8 +85,13 @@ def match(parts: list[Part], source: str, target: str) -> Copy:
     src_pre, tgt_pre = prefix(parts, source), prefix(parts, target)
     if src_pre == tgt_pre:
         raise errors.KicadError(errors.INVALID_ARGUMENT, f"{target} is the source sheet")
-    src, tgt = members(parts, src_pre), members(parts, tgt_pre)
-    cp = Copy(target, tgt_pre)
+    return pair(members(parts, src_pre), members(parts, tgt_pre), target, tgt_pre)
+
+
+def pair(src: dict[tuple[str, ...], Part], tgt: dict[tuple[str, ...], Part], sheet: str,
+         pre: tuple[str, ...]) -> Copy:
+    """Match parts by their path below the sheet, and map nets through their pads."""
+    cp = Copy(sheet, pre)
     for key, s in sorted(src.items(), key=lambda kv: natural(kv[1].ref)):
         if key in tgt:
             cp.pairs.append((s, tgt[key]))

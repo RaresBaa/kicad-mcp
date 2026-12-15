@@ -166,6 +166,11 @@ class Schematic:
             return None
         return next((s for s in libs.lists("symbol") if s.value(0) == lib_id), None)
 
+    def symbol_lib(self, sheet_root: sexpr.SList, sym: sexpr.SList) -> sexpr.SList | None:
+        """A placed symbol's cached library symbol. One that differs from its library
+        is cached under its (lib_name …) instead of its lib_id."""
+        return self.lib_symbol(sheet_root, sym.get("lib_name") or sym.get("lib_id", "") or "")
+
     # --- overview --------------------------------------------------------------------
 
     def counts(self) -> dict[str, int]:

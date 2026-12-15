@@ -120,10 +120,11 @@ def read_lib_table(path: Path, scope: str, variables: dict[str, str],
 
 
 def lib_tables(kind: str, project_dir: Path | None = None) -> list[LibEntry]:
-    """All symbol ("sym") or footprint ("fp") libraries visible to a project.
-    Project entries shadow global ones with the same nickname, as in KiCad."""
-    if kind not in ("sym", "fp"):
-        raise ValueError("kind must be 'sym' or 'fp'")
+    """All symbol ("sym"), footprint ("fp") or design block ("design-block") libraries
+    visible to a project. Project entries shadow global ones with the same nickname,
+    as in KiCad."""
+    if kind not in ("sym", "fp", "design-block"):
+        raise ValueError("kind must be 'sym', 'fp' or 'design-block'")
     variables = path_vars(project_dir)
     table = f"{kind}-lib-table"
     global_table = config_dir() / table

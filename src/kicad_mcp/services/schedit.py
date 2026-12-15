@@ -282,7 +282,7 @@ class SchematicEdit:
     # --- lookup --------------------------------------------------------------------
 
     def lib_of(self, sheet_root: SList, sym: SList) -> SList:
-        lib = self.sch.lib_symbol(sheet_root, sym.get("lib_id", "") or "")
+        lib = self.sch.symbol_lib(sheet_root, sym)
         if lib is None:
             raise errors.KicadError(errors.PARSE_FAILED,
                                     f"{sym.get('lib_id')} is missing from lib_symbols")
@@ -373,7 +373,7 @@ class SchematicEdit:
     def pin_points(self, root: SList) -> list[tuple[float, float]]:
         pts = []
         for sym in root.lists("symbol"):
-            lib = self.sch.lib_symbol(root, sym.get("lib_id", "") or "")
+            lib = self.sch.symbol_lib(root, sym)
             if lib is not None:
                 pts += [p.xy for p in symbol_pins(sym, lib)]
         return pts
@@ -721,7 +721,7 @@ class SchematicEdit:
     def occupied(self, root: SList) -> list[list[float]]:
         boxes = []
         for sym in root.lists("symbol"):
-            lib = self.sch.lib_symbol(root, sym.get("lib_id", "") or "")
+            lib = self.sch.symbol_lib(root, sym)
             if lib is None:
                 continue
             at, mirror = sym.find("at").nums(), sym.get("mirror")
@@ -915,7 +915,7 @@ class SchematicEdit:
         stretch: list[SList] = []
         wires = self.wires(root)
         power = [(s, p) for s in root.lists("symbol")
-                 if (lib := self.sch.lib_symbol(root, s.get("lib_id", "") or "")) is not None
+                 if (lib := self.sch.symbol_lib(root, s)) is not None
                  and lib.find("power") is not None
                  for p in symbol_pins(s, lib)]
         power_pts = [p.xy for _, p in power]
@@ -1090,7 +1090,7 @@ class SchematicEdit:
         target = (parent.file.parent / file).resolve()
         if target == self.sch.root_file:
             raise errors.KicadError(errors.INVALID_ARGUMENT, "a sheet cannot reuse the root file")
-        created = not target.exists()
+        created = not target.exists() and target not in self.sch._docs
         if created:
             version = self.sch.sheets[0].root.get("version") or "20260101"
             text = (f'(kicad_sch\n\t(version {version})\n\t(generator "eeschema")\n'
