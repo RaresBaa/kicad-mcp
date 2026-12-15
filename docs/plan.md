@@ -284,6 +284,48 @@ Names are indicative.
 - **Library files:** `fp_lib_create`, `fp_lib_upgrade`.
 - **Board ↔ library:** `pcb_update_footprint_from_lib(refs)` (live via IPC, by replacing pads and graphics).
 
+### Phase 5 as built (libraries)
+- **Tools:** `lib_create`, `lib_add`, `lib_remove`, `lib_upgrade`; `sym_create` (pins
+  or a pasted pin table), `sym_edit_pins`, `sym_set_fields`, `sym_derive`, `sym_copy`,
+  `sym_delete`; `fp_generate`, `fp_create`, `fp_edit_pads`, `fp_set_fields`,
+  `fp_copy`, `fp_delete`; `sym_check`. Separate lib-create and pin-table tools were
+  folded in to keep the tool list short.
+- **Checked by KiCad:** each write goes to a temporary copy that `kicad-cli sym|fp
+  upgrade --force` loads and saves again. Unknown tokens make it fail (exit 2). The
+  re-saved pins or pads must equal the ones written, and only then is the library
+  replaced (atomically). Stock libraries (under `KICAD10_SYMBOL_DIR` and
+  `KICAD10_FOOTPRINT_DIR`) are refused, and so are files with a `~….lck` lock.
+- **Lib tables:** rows are written in KiCad's one-line form under `(version 7)`. A
+  library inside the project is registered as `${KIPRJMOD}/…`. A missing global table
+  is created with KiCad's default nested `Table` row, so the stock libraries stay
+  visible.
+- **IPC-7351B:** Z = Lmin + 2Jt + √(CL² + F² + P²), G = Smax' − 2Jh − √(CS'² + F² + P²),
+  X = Wmin + 2Js + √(CW² + F² + P²), with CS' = √(CL² + 2CT²), F = 0.1 and P = 0.05.
+  Each value is rounded to the nearest round-off step (0.05, or 0.02 for chips below
+  0603). The fillet goals are those of KiCad's generator (`ipc_7351b.yaml`,
+  `ipc7351B_2terminal.yaml`). This reproduces KiCad's stock R_0402/0603/0805/1206 and
+  SOIC-8 pads exactly, and its SOT-23, LQFP-48 and QFN-16 pads within 0.075 mm (their
+  lead dimensions differ slightly).
+- **Generators:** no-lead pads keep 0.2 mm from the exposed pad. The exposed pad has
+  no paste of its own; separate paste windows cover about 60 % of it, with optional
+  thermal vias. Silkscreen is clipped 0.2 mm clear of pads (Liang–Barsky). Pin 1 is
+  marked by a chamfered fab corner, plus a silk line out to pin 1 (dual-row parts) or a
+  corner dot (quad packages). Courtyards are rounded outward to 0.01 mm. Chip size
+  codes are read as imperial first ("0603" is never metric 0201).
+- **Symbols:** pins sit on a 2.54 mm grid. Inputs go left; outputs, tri-state and
+  open-collector pins right; supplies top; grounds bottom; the rest balances left and
+  right. Supply pins with the same name are stacked: the extra ones become hidden
+  passive pins at the same spot, as KLC allows. Multi-unit parts get one layout per
+  unit. The pin-table parser takes tab, |, ;, comma or space-aligned columns, with or
+  without a header. It expands "4, 11" and "5-8", and names any pin type it guessed.
+- **`sym_check`:** finds pins without a pad (no-connect pins are listed separately)
+  and numbered pads without a pin. With a schematic it checks every placed part
+  against its cached symbol.
+- **Not done:** `pcb_update_footprint_from_lib` (phase 6); J-lead, molded-body
+  (SOD/SMA/tantalum) and MELF generators; graphics in symbols other than a box; and
+  De Morgan body styles in `sym_create`.
+  Phase 5 is complete.
+
 ### Fabrication (`fab_`)
 - `fab_package(preset=jlcpcb|pcbway|oshpark|generic, out_dir)`: Gerbers + drill + map + pos + BOM (in the fab's column format) + zip. It runs DRC first and refuses to package on errors unless `force` is set.
 - `fab_export(kind, …)`: individual kicad-cli exports (IPC-2581, ODB++, STEP, GLB, PDF, IPC-D-356, stats).
@@ -483,7 +525,7 @@ Each phase ends with tests and an updated tool list.
 | 2 | **Calculators**, done 2026-12-14 | The `calc_` set (17 tools), tested against published examples and exact solutions. Deferred: IPC-6012 class table, coupled-line (Kirschning-Jansen) diff pairs and dispersion, IEC 60664 creepage, scikit-rf cross-checks | 3–4 days |
 | 3 | **Live PCB (IPC)**, done 2026-12-14 | The `pcb_` read/placement/routing/copper/mechanical/view tools, `screenshot` view mode on the live board (visible layers, selection crop) and window mode (KDE/wlroots/GNOME/X11 backends), commits and undo, verify-after-write, DRC via a temp copy and marker injection, offline file fallback for basic edits | 1.5–2 weeks |
 | 4 | **Schematic editing**, done 2026-12-14 | Symbol placement (lib cache, instances, hierarchy paths), label-based `sch_connect`, wires/power/no-connect, bulk fields, annotate, replace, sheets; netlist-verified | 2 weeks |
-| 5 | **Libraries** | `sym_` create/edit with auto-layout and the pin-table importer; `fp_` IPC-7351 generators; lib table management; symbol↔footprint check | 1.5 weeks |
+| 5 | **Libraries**, done 2026-12-15 | `sym_` create/edit with auto-layout and the pin-table importer; `fp_` IPC-7351 generators; lib table management; symbol↔footprint check | 1.5 weeks |
 | 6 | **Flow glue** | `pcb_update_from_schematic` (chosen in phase 0), `prj_check_portable`/`prj_make_portable`, design blocks (`block_*`), `pcb_replicate_layout`, `lib_import_lcsc`/`lib_import_zip`, fab DRC rule presets, `sch_simulate` (ngspice), Freerouting (DSN → SES → IPC commit), `fab_package` presets, parts sourcing, current-capacity and impedance checks on a real board, the HM module with API enablement, the VM live test | 1.5 weeks |
 | 7 | **Review + extras** | `review_*`, KiKit panelization, iBOM, SKiDL import, the kicad skill, README | ongoing |
 | 8 | **KiCad 11** | Switch schematic, library and project-open to IPC behind the same tools; add the headless `api-server` (live PCB tools then work without a GUI); drop the SWIG helper | when 11 ships (2027) |

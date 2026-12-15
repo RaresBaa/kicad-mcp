@@ -67,6 +67,18 @@ pcb_drc_show to mark the violations in KiCad. pcb_add_footprint is for board-onl
 pcb_selection when the user says "this" or "these"; pcb_select points them at items,
 pcb_mark leaves review notes on the board as markers.
 
+Libraries: lib_create makes a symbol or footprint library and adds it to the
+project's lib table (lib_add/lib_remove manage tables). sym_create draws a box
+symbol from a pin list or a pin table pasted from the datasheet; sym_edit_pins,
+sym_set_fields, sym_derive and sym_delete change symbols. fp_generate makes IPC-7351B
+footprints from the datasheet's min/max dimensions (chip, SOIC/SOP, SOT-23, QFP,
+QFN/DFN, BGA, headers, axial/radial THT, test points, mounting holes); fp_create
+takes raw pads; fp_edit_pads and fp_set_fields (incl. 3D model) change them.
+KiCad's stock libraries are never written: sym_copy/fp_copy a part into your own
+library first. Every library write is loaded by kicad-cli before it replaces the
+file. sym_check compares symbol pins with footprint pads, for one part or every
+part of a schematic. Look at new parts with screenshot target=symbol/footprint.
+
 Datasheets and reference designs: ds_get follows a part's Datasheet field (URL, file
 or a PDF embedded in the design) and returns a section index with page numbers;
 ds_read gives page text or search hits, ds_page a page image for drawings and
@@ -131,10 +143,10 @@ class App:
 
 def build_app(config: Config) -> App:
     app = App(config)
-    from .tools import (calc, datasheet, fab, library, pcb, pcb_live, project, sch_edit,
-                        schematic, screenshot, status)
-    for module in (status, project, schematic, sch_edit, pcb, pcb_live, library, fab,
-                   screenshot, calc, datasheet):
+    from .tools import (calc, datasheet, fab, lib_edit, library, pcb, pcb_live, project,
+                        sch_edit, schematic, screenshot, status)
+    for module in (status, project, schematic, sch_edit, pcb, pcb_live, library, lib_edit,
+                   fab, screenshot, calc, datasheet):
         module.register(app)
     return app
 
