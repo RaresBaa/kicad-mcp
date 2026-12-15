@@ -1,5 +1,5 @@
 # kicad-mcp, wrapped so kicad-cli, rsvg-convert, poppler (PDF text and page images)
-# and freerouting are found.
+# freerouting and easyeda2kicad (LCSC part import) are found.
 # They are *suffixed* to PATH so a user's own KiCad wins: kicad-cli must match the
 # KiCad version the GUI runs.
 {
@@ -9,6 +9,7 @@
   librsvg,
   poppler-utils,
   freerouting,
+  easyeda2kicad,
   makeWrapper,
   kicad-python,
   withFreerouting ? true,
@@ -43,7 +44,7 @@ python3.pkgs.buildPythonApplication {
   enabledTestPaths = [ "tests/unit" ];
 
   makeWrapperArgs = [
-    "--suffix" "PATH" ":" (lib.makeBinPath ([ kicad librsvg poppler-utils ] ++ lib.optional withFreerouting freerouting))
+    "--suffix" "PATH" ":" (lib.makeBinPath ([ kicad librsvg poppler-utils easyeda2kicad ] ++ lib.optional withFreerouting freerouting))
     "--set-default" "KICAD_MCP_PCBNEW_PYTHON" "${python3.withPackages (p: [ p.kicad ])}/bin/python3"
   ];
 

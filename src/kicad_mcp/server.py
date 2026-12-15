@@ -91,6 +91,14 @@ library first. Every library write is loaded by kicad-cli before it replaces the
 file. sym_check compares symbol pins with footprint pads, for one part or every
 part of a schematic. Look at new parts with screenshot target=symbol/footprint.
 
+Parts from JLCPCB/LCSC: parts_search finds parts by value, package or MPN (basic
+parts first; out-of-stock parts hidden), parts_lcsc gives one part's stock, prices and
+datasheet, parts_assign writes its LCSC number, MPN and manufacturer into symbols, and
+bom_cost checks stock and prices the whole BOM for a number of boards. lib_import_lcsc
+fetches a part's symbol, footprint and 3D model into the personal library;
+lib_import_zip installs a SnapEDA / Ultra Librarian / SamacSys download the user
+fetched. Both return renders: review them, imported parts can be wrong.
+
 Fabrication: prj_fab_rules makes DRC check against a fab's published limits (jlcpcb,
 pcbway, oshpark); fab_package runs DRC, then zips Gerbers and drill files, and with
 assembly=true writes the BOM and placement files in the fab's columns. Sharing a
@@ -162,11 +170,12 @@ class App:
 
 def build_app(config: Config) -> App:
     app = App(config)
-    from .tools import (blocks, calc, datasheet, fab, lib_edit, library, pcb, pcb_live, pcb_replicate,
-                        pcb_route, pcb_sync, portable, project, sch_edit, schematic, screenshot,
-                        status)
+    from .tools import (blocks, calc, datasheet, fab, lib_edit, lib_import, library, parts, pcb,
+                        pcb_live, pcb_replicate, pcb_route, pcb_sync, portable, project, sch_edit,
+                        schematic, screenshot, status)
     for module in (status, project, portable, schematic, sch_edit, pcb, pcb_live, pcb_sync,
-                   pcb_route, pcb_replicate, blocks, library, lib_edit, fab, screenshot, calc, datasheet):
+                   pcb_route, pcb_replicate, blocks, library, lib_edit, lib_import, fab, parts,
+                   screenshot, calc, datasheet):
         module.register(app)
     return app
 

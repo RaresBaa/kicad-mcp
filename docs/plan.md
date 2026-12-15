@@ -516,9 +516,7 @@ Three problems that come up again and again in real projects.
     clearance errors, all against text on copper, which the DSN export leaves out;
     the result points this out.
 - **Still to do in phase 6:**
-  - `lib_import_lcsc` and `lib_import_zip`;
   - `sch_simulate` (ngspice is not in the dev shell yet);
-  - parts sourcing;
   - current-capacity and impedance checks;
   - the HM module and the VM live test;
   - routing only some nets (Freerouting's command line has no net selection).
@@ -604,6 +602,52 @@ Three problems that come up again and again in real projects.
   date" with the references kept; live: lay out a disturbed CH2 from the block (exact
   footprint and reference-text poses, same routing count), a moved and turned copy, and
   copper zones and keepouts with their settings.
+
+### Phase 6, fifth part as built (parts sourcing, library import), 2026-12-15
+- **Providers, no keys:** jlcsearch (JLCPCB's assembly catalogue: stock, price breaks in
+  USD, basic/preferred, package) and EasyEDA's part API (manufacturer, datasheet, LCSC
+  stock, footprint name). jlcsearch has no stock figure for some parts (even common
+  basic ones); then LCSC's distributor stock is used and named as the source. Lookups
+  are cached for 10 minutes and refused when `KICAD_MCP_OFFLINE` is set. Keyed
+  providers (DigiKey, Mouser, Nexar) are still deferred.
+- **Stock is shown everywhere:** every part has `stock` and `stock_status` (in stock,
+  short: n of m, out of stock, unknown, not listed).
+- Tools (the lookups are read-level, not `full`, like `ds_get`):
+  - `parts_search(query, package?, basic_only, in_stock, limit)`: out-of-stock parts are
+    hidden by default (and counted); unknown stock is kept, after the in-stock parts;
+    then basic, preferred, most stock.
+  - `parts_lcsc(code)`.
+  - `parts_assign(schematic, refs, code, datasheet)`: writes LCSC, MPN and Manufacturer
+    (reusing an existing LCSC/MPN field name), fills an empty Datasheet with a PDF link
+    or the LCSC page, warns when the part is not in stock or the footprint name doesn't
+    mention the package.
+  - `bom_cost(schematic, boards)`: per line the quantity, price at that break and stock
+    status against the quantity needed; a stock summary (`all_buildable`), extended
+    parts and their fee estimate (3 USD each), and parts without an LCSC number.
+  - `lib_import_lcsc(code, library?, overwrite)`: runs easyeda2kicad (now in the dev
+    shell and the package) in a temporary folder with its own HOME.
+  - `lib_import_zip(path, library?, overwrite)`: a SnapEDA / Ultra Librarian / SamacSys
+    zip, unpacked into `~/.cache/kicad-mcp/imports/<hash>/` (never beside the download),
+    or an unpacked folder. `.kicad_sym` is preferred over a legacy `.lib`; legacy `.mod`
+    footprint libraries are not read.
+- **Import pipeline (both):** kicad-cli upgrades everything to the KiCad 10 format;
+  conflicts with existing parts are found before anything is written (overwrite
+  replaces them); 3D models are copied to `<lib>.3dshapes` and the footprint's model
+  references are pointed at them (by file name, or by stem with another extension; a
+  lone footprint without a reference gets the only model); a symbol's Footprint field
+  points at the imported footprint. Writes go through the checked library writers. The
+  default target is the personal library (`<lib>.kicad_sym`, `.pretty`, `.3dshapes` in
+  `KICAD_MCP_USER_LIB`, registered globally on first use). Results include renders of
+  the symbol and footprint, warn about a missing courtyard, and warn when every pin
+  type is unspecified (EasyEDA symbols are like that, so ERC cannot check them).
+- **Findings:** EasyEDA's "link" is sometimes a product page on the Chinese site rather
+  than a PDF; it answers 403 after a burst of requests (reported as such).
+- **Tests:** unit (codes, price breaks, stock status, ranking with unknown stock, the
+  LCSC stock fallback, datasheet choice, package match); integration offline: a vendor
+  zip in old formats with macOS junk and a `${KIPRJMOD}` model path, the conflict and
+  overwrite; BOM stock and cost plus `parts_assign` on the cm5_minima demo against a
+  canned provider. Checked by hand against the live providers: C8734 imported (48 pins,
+  48 pads, model), cm5_minima priced for 10 boards.
 
 ### Parts, rules and simulation, added 2026-12-14
 - **Personal library:** a `KICAD_MCP_USER_LIB` setting (for example `~/kicad-libs`, kept in
