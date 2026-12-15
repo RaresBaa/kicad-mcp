@@ -632,6 +632,8 @@ def register(app) -> None:
         proto, skipped = fpbuild.build(root, nickname, (mm_to_nm(at[0]), mm_to_nm(at[1])),
                                        built, ref, value, pad_nets,
                                        lambda n: layer_id(b, n))
+        # Board-only, so schematic parity and Update PCB from Schematic leave it alone.
+        proto.attributes.not_in_schematic = True
         from kipy.board_types import FootprintInstance
         with commit(app, b, f"add {ref}"):
             created = b.create_items([FootprintInstance(proto)])

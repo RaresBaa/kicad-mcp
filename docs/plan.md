@@ -470,10 +470,59 @@ Three problems that come up again and again in real projects.
   count must not grow; otherwise every file is put back.
 - **`prj_archive`:** zips the folder without backups, autosaves, lock files or
   `fp-info-cache`. It refuses projects that are not portable unless `force`.
-- **Still to do in phase 6:** `pcb_update_from_schematic` over IPC, Freerouting,
-  design blocks and `pcb_replicate_layout`, `lib_import_lcsc`/`lib_import_zip`,
-  `sch_simulate` (ngspice is not in the dev shell yet), parts sourcing,
-  current-capacity and impedance checks, the HM module and the VM live test.
+
+### Phase 6, second part as built (update from schematic, autorouting), 2026-12-15
+- **`pcb_update_from_schematic(dry_run, delete_extra, replace_footprints, check)`:**
+  kicad-cli's netlist against the live board. A footprint matches its symbol by path
+  (sheet UUIDs plus the symbol's UUID; any unit's UUID counts), then by reference
+  (reported as relinked). Changes go in as one commit: references, values,
+  Datasheet, Description, DNP, exclude-from-BOM, symbol paths and pad nets. Missing
+  footprints are built from their libraries (the same FootprintInstance builder as
+  `pcb_add_footprint`, with symbol path, sheet name and file, and custom fields) and
+  packed in rows 5 mm below the board outline, sized by their courtyards. Footprints
+  whose Footprint field changed are swapped in place (position, rotation, side).
+  Footprints with no symbol are listed, or deleted with `delete_extra`; board-only and
+  locked ones are never touched. Afterwards the plan is computed again and must be
+  empty, and KiCad's parity check runs on a saved copy.
+- **What the KiCad 10 API allows, found by trying:**
+  - A pad's net changes only when the whole footprint is updated (updating the pad
+    alone is ignored), and only after the old net is cleared, because the net code
+    wins over the name. A name the board doesn't have creates the net. Nets left
+    without pads stay on the board.
+  - Reference, value, Datasheet, Description, attributes and the symbol path all
+    update in place.
+  - Custom fields (MPN, LCSC, …) are kept when a footprint is created but ignored on
+    update, and existing ones have no id to address. New footprints get them, and
+    differences on existing ones are reported as `fields_not_updated`.
+- **`pcb_add_footprint`** now marks its footprints board-only, so parity checks and
+  updates leave them alone.
+- **`pcb_autoroute(passes, timeout_s, check)`:**
+  - The live board is saved to a temp copy, and KiCad's SWIG `pcbnew` writes the
+    Specctra DSN in a separate interpreter. That interpreter is
+    `KICAD_MCP_PCBNEW_PYTHON` (set by the Nix package), otherwise it is found
+    through the kicad-cli wrapper's PYTHONPATH or a system Python that can import
+    pcbnew.
+  - Freerouting 2.6 runs headless with a scratch HOME/XDG folder, so the user's own
+    Freerouting settings are untouched. Analytics, telemetry and its API server are
+    switched off on the command line, and `--router.autorouter.max_passes` sets the
+    pass limit.
+  - The SES file is parsed here: resolution units, Y flipped, layers mapped through
+    the DSN's own layer list. Via sizes come from KiCad's `Via[a-b]_D:d_um` padstack
+    names. Protected wires come back locked.
+  - Like KiCad's own session import, all tracks and vias are replaced in one commit.
+    A DRC summary follows. Blind and buried vias are reported, not placed.
+  - The pic_programmer demo with every track removed routes in about 30 s: 125
+    connections, 4 left unrouted, 0 router violations. KiCad's DRC still found 7
+    clearance errors, all against text on copper, which the DSN export leaves out;
+    the result points this out.
+- **Still to do in phase 6:**
+  - design blocks and `pcb_replicate_layout`;
+  - `lib_import_lcsc` and `lib_import_zip`;
+  - `sch_simulate` (ngspice is not in the dev shell yet);
+  - parts sourcing;
+  - current-capacity and impedance checks;
+  - the HM module and the VM live test;
+  - routing only some nets (Freerouting's command line has no net selection).
 
 ### Parts, rules and simulation, added 2026-12-14
 - **Personal library:** a `KICAD_MCP_USER_LIB` setting (for example `~/kicad-libs`, kept in

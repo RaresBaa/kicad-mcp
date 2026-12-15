@@ -34,6 +34,13 @@ class Component:
     sheet: str
     dnp: bool
     exclude_from_board: bool
+    exclude_from_bom: bool = False
+    # Board footprint path: sheet UUIDs then the symbol's (first unit) UUID.
+    path: list[str] = field(default_factory=list)
+    unit_uuids: list[str] = field(default_factory=list)
+    sheet_file: str = ""
+    # Only the symbol's own fields; `fields` also holds netlist properties.
+    symbol_fields: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -66,14 +73,19 @@ def parse_netlist(text: str) -> Netlist:
     comp_list = root.find("components")
     for c in comp_list.lists("comp") if comp_list else []:
         libsource = c.find("libsource")
-        fields = {}
+        fields: dict[str, str] = {}
+        own: dict[str, str] = {}
         fl = c.find("fields")
         if fl:
             fields = {f.get("name", "") or "": f.value(0, "") or "" for f in fl.lists("field")}
+        own = dict(fields)
         for prop in c.lists("property"):
             fields.setdefault(prop.get("name", "") or "", prop.get("value", "") or "")
         sheet = c.find("sheetpath")
         props = {p.get("name"): p.get("value") for p in c.lists("property")}
+        sheet_ids = [x for x in (sheet.get("tstamps", "/") if sheet else "/").split("/") if x]
+        ts = c.find("tstamps")
+        units = [v for v in ts.values() if v] if ts else []
         comps[c.get("ref", "") or ""] = Component(
             ref=c.get("ref", "") or "", value=c.get("value", "") or "",
             footprint=c.get("footprint", "") or "",
@@ -81,6 +93,9 @@ def parse_netlist(text: str) -> Netlist:
             part=libsource.get("part", "") if libsource else "",
             fields=fields, sheet=sheet.get("names", "/") if sheet else "/",
             dnp="dnp" in props, exclude_from_board="exclude_from_board" in props,
+            exclude_from_bom="exclude_from_bom" in props,
+            path=sheet_ids + units[:1], unit_uuids=units,
+            sheet_file=props.get("Sheetfile") or "", symbol_fields=own,
         )
     nets: dict[str, Net] = {}
     net_list = root.find("nets")

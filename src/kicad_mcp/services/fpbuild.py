@@ -241,6 +241,8 @@ def build(root: SList, lib_nickname: str, at_nm: tuple[int, int], deg: float, re
     d.attributes.exclude_from_bill_of_materials = "exclude_from_bom" in flags
     d.attributes.allow_soldermask_bridges = "allow_soldermask_bridges" in flags
     d.attributes.do_not_populate = "dnp" in flags
+    # KiCad reads the instance's attributes; the definition's copy is kept in step.
+    fp.attributes.CopyFrom(d.attributes)
 
     def add(msg: Any) -> None:
         a = any_pb2.Any()

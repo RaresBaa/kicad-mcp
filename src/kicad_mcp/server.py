@@ -63,9 +63,12 @@ straight to the file with no undo. Each edit tool
 is one undo step in KiCad (results give undo_steps; pcb_undo reverts) and nothing is
 saved until pcb_save. Edits don't check clearances: run pcb_drc afterwards, or
 pcb_drc_show to mark the violations in KiCad. pcb_add_footprint is for board-only parts
-(holes, fiducials, logos); schematic parts come from Update PCB from Schematic. Use
-pcb_selection when the user says "this" or "these"; pcb_select points them at items,
-pcb_mark leaves review notes on the board as markers.
+(holes, fiducials, logos). After schematic edits, pcb_update_from_schematic brings the
+board in line (new parts land in rows below the board; dry_run=true lists the changes
+first). Use pcb_selection when the user says "this" or "these"; pcb_select points them
+at items, pcb_mark leaves review notes on the board as markers. pcb_autoroute runs
+Freerouting once parts are placed and net class widths and clearances are set; review
+its DRC summary.
 
 Libraries: lib_create makes a symbol or footprint library and adds it to the
 project's lib table (lib_add/lib_remove manage tables). sym_create draws a box
@@ -150,10 +153,10 @@ class App:
 
 def build_app(config: Config) -> App:
     app = App(config)
-    from .tools import (calc, datasheet, fab, lib_edit, library, pcb, pcb_live, portable,
-                        project, sch_edit, schematic, screenshot, status)
-    for module in (status, project, portable, schematic, sch_edit, pcb, pcb_live, library,
-                   lib_edit, fab, screenshot, calc, datasheet):
+    from .tools import (calc, datasheet, fab, lib_edit, library, pcb, pcb_live, pcb_route,
+                        pcb_sync, portable, project, sch_edit, schematic, screenshot, status)
+    for module in (status, project, portable, schematic, sch_edit, pcb, pcb_live, pcb_sync,
+                   pcb_route, library, lib_edit, fab, screenshot, calc, datasheet):
         module.register(app)
     return app
 

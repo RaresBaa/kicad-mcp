@@ -261,6 +261,66 @@ def test_save_writes_the_file(app, pcbnew):
     assert "33.3 44.4" in board.read_text()
 
 
+@pytest.mark.skipif(not shutil.which("freerouting"), reason="needs freerouting")
+def test_autoroute(app):
+    tracks = call(app, "pcb_items", types=["track", "via"], net="/CLOCK-RB6")["items"]
+    assert tracks
+    before = call(app, "pcb_drc")["counts"]["unconnected"]
+    call(app, "pcb_delete", uuids=[t["uuid"] for t in tracks])
+    out = call(app, "pcb_autoroute", passes=5)
+    assert out["undo_steps"] == 1 and out["tracks"] > 0
+    assert out["replaced_items"] > 0 and out["drc"]["unconnected"] <= before
+    again = call(app, "pcb_items", types=["track"], net="/CLOCK-RB6")["items"]
+    assert again and all(t["layer"] in ("F.Cu", "B.Cu") for t in again)
+    call(app, "pcb_undo", steps=2)
+    assert len(call(app, "pcb_items", types=["track", "via"], net="/CLOCK-RB6")["items"]) \
+        == len(tracks)
+
+
+def test_update_from_schematic(app, pcbnew):
+    board = pcbnew[1]
+    sch = str(board.with_suffix(".kicad_sch"))
+    first = call(app, "pcb_update_from_schematic", dry_run=True)
+    assert first["added"] == [] and first["updated"] == [] and "extra" not in first
+    r3 = fp(app, "R3")
+    call(app, "sch_set_fields", schematic=sch, refs=["R2"], fields={"Value": "22k"})
+    call(app, "sch_set_fields", schematic=sch, refs=["R3"],
+         fields={"Footprint": "Resistor_SMD:R_0805_2012Metric"})
+    c = call(app, "sch_place_symbol", schematic=sch, lib_id="Device:C", value="1u",
+             footprint="Capacitor_SMD:C_0603_1608Metric", fields={"MPN": "CL10A105KB8NNNC"})
+    new = c["ref"]
+    call(app, "sch_connect", schematic=sch, pins=[f"{new}.1"], net="GND", kind="global")
+    call(app, "sch_connect", schematic=sch, pins=[f"{new}.2", "R2.1"], net="VPP_ON")
+    call(app, "sch_delete", schematic=sch, refs=["R4"])
+
+    plan = call(app, "pcb_update_from_schematic", dry_run=True)
+    assert [a["ref"] for a in plan["added"]] == [new]
+    assert plan["replaced"] == [{"ref": "R3", "from": r3_fpid(app, board),
+                                 "to": "Resistor_SMD:R_0805_2012Metric"}]
+    assert [e["ref"] for e in plan["extra"]] == ["R4"]
+    r2 = next(u for u in plan["updated"] if u["ref"] == "R2")
+    assert r2["changes"] == {"value": {"from": "10K", "to": "22k"}}
+
+    out = call(app, "pcb_update_from_schematic", delete_extra=True)
+    assert out["changed"] and out["deleted"] == ["R4"] and out["parity_issues"] == 0
+    assert out["undo_steps"] == 1
+    items = {f["ref"]: f for f in call(app, "pcb_items", types=["footprint"])["items"]}
+    assert "R4" not in items and items["R2"]["value"] == "22k"
+    assert items["R3"]["at"] == r3["at"] and items["R3"]["rotation"] == r3["rotation"]
+    assert items[new]["value"] == "1u"
+    got = call(app, "pcb_get_footprint", ref=new)
+    assert {p["number"]: p["net"] for p in got["pads"]} == {"1": "GND", "2": "/VPP_ON"}
+    assert got["fields"]["MPN"] == "CL10A105KB8NNNC"
+    assert call(app, "pcb_update_from_schematic", dry_run=True)["updated"] == []
+
+    call(app, "pcb_undo")
+    assert "R4" in {f["ref"] for f in call(app, "pcb_items", types=["footprint"])["items"]}
+
+
+def r3_fpid(app, board):
+    return call(app, "pcb_get_footprint", ref="R3")["footprint"]
+
+
 @pytest.mark.skipif(not (shutil.which("xwininfo") and shutil.which("import")),
                     reason="needs xwininfo and ImageMagick")
 def test_window_screenshot(app, pcbnew, monkeypatch):
