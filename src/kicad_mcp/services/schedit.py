@@ -21,7 +21,7 @@ from typing import Any
 from .. import errors, paths
 from ..backends import sexpr
 from ..backends.sexpr import SList, Sym
-from ..model.library import SymbolLibrary, find_lib, split_lib_id, symbol_info
+from ..model.library import SymbolInfo, SymbolLibrary, find_lib, split_lib_id, symbol_info
 from ..model.schematic import Schematic, SheetInstance
 
 GRID = 1.27
@@ -128,13 +128,13 @@ class Pin:
         return (self.x, self.y)
 
 
-def symbol_pins(sym: SList, lib: SList) -> list[Pin]:
+def symbol_pins(sym: SList, lib: SList, info: SymbolInfo | None = None) -> list[Pin]:
     at = sym.find("at").nums()
     mirror = sym.get("mirror")
     unit = int(sym.get_num("unit", 1) or 1)
     style = int(sym.get_num("body_style", 1) or sym.get_num("convert", 1) or 1)
     out = []
-    for p in symbol_info(lib).pins:
+    for p in (info or symbol_info(lib)).pins:
         if p["unit"] not in (0, unit) or p["body_style"] not in (0, style) or not p["at"]:
             continue
         px, py = p["at"][:2]
@@ -175,11 +175,11 @@ def lib_points(lib: SList, unit: int, style: int = 1) -> list[tuple[float, float
 
 
 def reach_box(lib: SList, unit: int, rotation: float, mirror: str | None,
-              reach: float = 5.08) -> list[float]:
+              reach: float = 5.08, info: SymbolInfo | None = None) -> list[float]:
     """Sheet-oriented box of a symbol relative to its anchor, with room for a stub
     and label on every pin."""
     pts = list(lib_points(lib, unit))
-    for p in symbol_info(lib).pins:
+    for p in (info or symbol_info(lib)).pins:
         if p["unit"] in (0, unit) and p["at"]:
             a = math.radians((p["at"][2] if len(p["at"]) > 2 else 0) + 180)
             pts.append((p["at"][0] + reach * math.cos(a), p["at"][1] + reach * math.sin(a)))
@@ -201,11 +201,30 @@ def overlaps(a, b) -> bool:
 
 # --- library symbols ---------------------------------------------------------------
 
+_LIBS: dict[Path, tuple[tuple[int, int, int], SymbolLibrary]] = {}
+
+
+def _library(path: Path) -> SymbolLibrary:
+    """A parsed library, kept while the file is unchanged: the big stock ones take
+    most of a second to parse. Callers only read it (symbols are copied out)."""
+    try:
+        st = path.stat()
+    except OSError:
+        return SymbolLibrary(path)
+    key = (st.st_mtime_ns, st.st_size, st.st_ino)
+    hit = _LIBS.get(path)
+    if hit is None or hit[0] != key:
+        if len(_LIBS) >= 16:
+            _LIBS.pop(next(iter(_LIBS)))
+        hit = _LIBS[path] = (key, SymbolLibrary(path))
+    return hit[1]
+
+
 def load_lib_symbol(lib_id: str, project_dir: Path | None) -> SList:
     """The library symbol as the schematic caches it: named lib_id, derived symbols
     flattened onto their parent."""
     nick, name = split_lib_id(lib_id)
-    lib = SymbolLibrary(Path(find_lib("sym", nick, project_dir).path))
+    lib = _library(Path(find_lib("sym", nick, project_dir).path))
     nodes = lib.nodes()
     if name not in nodes:
         raise errors.KicadError(errors.NOT_FOUND, f"no symbol {name!r} in library {nick}",
@@ -229,6 +248,7 @@ def _flatten(nodes: dict[str, SList], name: str, depth: int) -> SList:
             new = sexpr.copy(p)
             old = props.get(p.value(0))
             if old is not None:
+                sexpr._shift(new, out._child_indent())
                 out.items[out.items.index(old)] = new
                 new.pre = old.pre
             else:
@@ -261,6 +281,20 @@ class SchematicEdit:
         self.dirty: set[Path] = set()
         self.created: list[Path] = []
         self.notes: list[str] = []
+        self.cache: dict | None = None
+
+    def bulk(self) -> None:
+        """Cache symbol pins and boxes while adding many things; only safe when the
+        edit adds items and never moves or deletes them."""
+        self.cache = {}
+
+    def info(self, lib: SList) -> SymbolInfo:
+        if self.cache is None:
+            return symbol_info(lib)
+        hit = self.cache.get(("info", id(lib)))
+        if hit is None or hit[0] is not lib:
+            hit = self.cache[("info", id(lib))] = (lib, symbol_info(lib))
+        return hit[1]
 
     # --- sheets --------------------------------------------------------------------
 
@@ -371,11 +405,16 @@ class SchematicEdit:
         return out
 
     def pin_points(self, root: SList) -> list[tuple[float, float]]:
+        key = ("pins", id(root))
+        if self.cache is not None and key in self.cache:
+            return self.cache[key]
         pts = []
         for sym in root.lists("symbol"):
             lib = self.sch.symbol_lib(root, sym)
             if lib is not None:
-                pts += [p.xy for p in symbol_pins(sym, lib)]
+                pts += [p.xy for p in symbol_pins(sym, lib, self.info(lib))]
+        if self.cache is not None:
+            self.cache[key] = pts
         return pts
 
     def things_at(self, root: SList, pt) -> dict[str, list]:
@@ -401,6 +440,9 @@ class SchematicEdit:
 
     def insert(self, root: SList, node: SList) -> SList:
         kind = node.head
+        if self.cache is not None and kind == "symbol":
+            self.cache.pop(("pins", id(root)), None)
+            self.cache.pop(("boxes", id(root)), None)
         rank = ORDER.index(kind) if kind in ORDER else ORDER.index("symbol")
         last_same = None
         first_later = None
@@ -719,20 +761,13 @@ class SchematicEdit:
                                 hint="pass at=[x, y], or use a bigger paper size")
 
     def occupied(self, root: SList) -> list[list[float]]:
-        boxes = []
-        for sym in root.lists("symbol"):
-            lib = self.sch.symbol_lib(root, sym)
-            if lib is None:
-                continue
-            at, mirror = sym.find("at").nums(), sym.get("mirror")
-            unit = int(sym.get_num("unit", 1) or 1)
-            b = reach_box(lib, unit, at[2] if len(at) > 2 else 0, mirror)
-            boxes.append([at[0] + b[0], at[1] + b[1], at[0] + b[2], at[1] + b[3]])
-            for p in sym.lists("property"):
-                if not p.has_flag("hide") and p.find("at") is not None and p.value(1):
-                    x, y = p.find("at").nums()[:2]
-                    w = 1.27 * 0.6 * len(p.value(1) or "")
-                    boxes.append([x - w / 2, y - 1, x + w / 2, y + 1])
+        key = ("boxes", id(root))
+        if self.cache is not None and key in self.cache:
+            boxes = list(self.cache[key])
+        else:
+            boxes = self._symbol_boxes(root)
+            if self.cache is not None:
+                self.cache[key] = list(boxes)
         for _, a, b in self.wires(root):
             boxes.append([min(a[0], b[0]) - 0.5, min(a[1], b[1]) - 0.5,
                           max(a[0], b[0]) + 0.5, max(a[1], b[1]) + 0.5])
@@ -745,6 +780,23 @@ class SchematicEdit:
             x, y = s.find("at").nums()[:2]
             w, h = s.find("size").nums()[:2]
             boxes.append([x, y - 2, x + w, y + h + 2])
+        return boxes
+
+    def _symbol_boxes(self, root: SList) -> list[list[float]]:
+        boxes = []
+        for sym in root.lists("symbol"):
+            lib = self.sch.symbol_lib(root, sym)
+            if lib is None:
+                continue
+            at, mirror = sym.find("at").nums(), sym.get("mirror")
+            unit = int(sym.get_num("unit", 1) or 1)
+            b = reach_box(lib, unit, at[2] if len(at) > 2 else 0, mirror, info=self.info(lib))
+            boxes.append([at[0] + b[0], at[1] + b[1], at[0] + b[2], at[1] + b[3]])
+            for p in sym.lists("property"):
+                if not p.has_flag("hide") and p.find("at") is not None and p.value(1):
+                    x, y = p.find("at").nums()[:2]
+                    w = 1.27 * 0.6 * len(p.value(1) or "")
+                    boxes.append([x - w / 2, y - 1, x + w / 2, y + 1])
         return boxes
 
     def set_ref(self, sym: SList, sheet: SheetInstance, ref: str) -> None:

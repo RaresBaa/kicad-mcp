@@ -111,11 +111,27 @@ in
         defaultText = lib.literalExpression ''"''${config.home.homeDirectory}/.claude.json"'';
         description = "Claude Code's user config (CLAUDE_CONFIG_DIR/.claude.json if you set that).";
       };
+
+      installSkill = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Install the kicad skill (KiCad 10 file formats and pitfalls, for hand edits) for Claude Code.";
+      };
+
+      skillDir = lib.mkOption {
+        type = lib.types.str;
+        default = ".claude/skills/kicad";
+        description = "Where the skill goes, relative to the home folder (under CLAUDE_CONFIG_DIR if you set that).";
+      };
     };
   };
 
   config = lib.mkIf cfg.enable {
     home.packages = [ launcher ];
+
+    home.file = lib.mkIf cfg.claudeCode.installSkill {
+      ${cfg.claudeCode.skillDir}.source = "${self}/skills/kicad";
+    };
 
     home.activation.kicadMcpEnableApi = lib.mkIf cfg.enableKicadApi
       (lib.hm.dag.entryAfter [ "writeBoundary" ] ''

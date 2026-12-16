@@ -19,6 +19,7 @@ from ..backends import sexpr
 from ..backends.sexpr import Sym
 from ..model.library import symbol_info
 from ..model.netlist import Netlist, parse_netlist
+from ..services import skidlimport
 from ..services.schedit import SchematicEdit, load_lib_symbol, same, snap, symbol_pins
 from .schematic import SchPath, root_schematic
 
@@ -510,6 +511,83 @@ def register(app) -> None:
         out = ed.add_sheet(sh, name, file, at, size, pins)
         files, _ = commit(ed, root)
         return result(ed, files, **out)
+
+    @app.tool("edit", idempotent=False, title="Draw a schematic from SKiDL code")
+    def sch_from_skidl(
+            schematic: SchPath,
+            code: Annotated[str | None, Field(
+                description="SKiDL Python: from skidl import *; r = Part('Device', 'R', "
+                            "value='10k'); Net('VIN') += r[1], …")] = None,
+            file: Annotated[str | None, Field(description="A .py SKiDL script instead of code")] = None,
+            sheet: Sheet = None,
+            power_symbols: Annotated[bool, Field(
+                description="Nets named like a power symbol (GND, +3V3, VCC) get power "
+                            "symbols instead of labels")] = True,
+            stub: Annotated[float, Field(description="Wire from each pin to its label, mm")] = 2.54,
+            timeout: Annotated[float, Field(description="Seconds the script may run")] = 120,
+            ) -> dict[str, Any]:
+        """Describe a circuit in SKiDL (Python) and draw it: every part placed
+        (multi-unit parts get a symbol per used unit), every net joined by net labels,
+        NC pins flagged. Good for big or regular circuits; lay parts out afterwards with
+        sch_move. Parts must come from KiCad symbol libraries (stock or the project's).
+        References the script gives are kept unless taken (then renumbered: see renamed).
+        The script runs as ordinary local Python in a separate process. KiCad's netlist
+        must match the script's nets, otherwise nothing is written."""
+        root = root_schematic(schematic)
+        if (code is None) == (file is None):
+            raise errors.KicadError(errors.INVALID_ARGUMENT, "give code or file")
+        if file is not None:
+            try:
+                code = Path(file).expanduser().read_text(encoding="utf-8")
+            except OSError as e:
+                raise errors.KicadError(errors.NOT_FOUND, f"cannot read {file}: {e}") from None
+        data = skidlimport.run(code, root.parent, timeout)
+        output = skidlimport.output_lines(data.get("output", ""))
+        if "error" in data:
+            raise errors.KicadError(errors.INVALID_ARGUMENT,
+                                    f"the SKiDL script failed: {data['error']}",
+                                    hint="fix the script; output shows what it printed",
+                                    line=data.get("line"), output=output[-30:])
+        if not data["parts"]:
+            raise errors.KicadError(errors.INVALID_ARGUMENT, "the script made no parts",
+                                    hint="create parts with Part(lib, name) in the default "
+                                         "circuit", output=output[-30:])
+        before = {n.name for n in netlist(root).nets.values() if not _auto(n.name)}
+        net_renames = skidlimport.rename_auto_nets(data, before)
+        ed, sh, pl, stats = skidlimport.build_fitting(root, sheet, data, root.parent,
+                                                      power_symbols, stub)
+
+        def ref(r: str) -> str:
+            return pl.renamed.get(r, r)
+
+        def check(nl: Netlist) -> None:
+            on = {(n.ref, n.pin): net.name for net in nl.nets.values() for n in net.nodes}
+            bad, owner = {}, {}
+            for net in data["nets"]:
+                got = {on.get((ref(r), p)) for r, p in net["pins"]}
+                name = next(iter(got))
+                if len(got) != 1 or name is None:
+                    bad[net["name"]] = sorted(str(g) for g in got)
+                elif owner.setdefault(name, net["name"]) != net["name"]:
+                    bad[net["name"]] = [f"joined with {owner[name]} as {name}"]
+            if bad:
+                raise errors.KicadError(errors.VERIFY_FAILED,
+                                        "KiCad's netlist does not match the script; nothing "
+                                        "was written", nets=dict(list(bad.items())[:20]))
+        files, _ = commit(ed, root, check)
+        used = {(r, p) for net in data["nets"] for r, p in net["pins"]} | \
+            {tuple(x) for x in data["nc"]}
+        loose = [f"{ref(p['ref'])}.{pin['num']}" for p in data["parts"]
+                 for pin in p["pins"] if (p["ref"], pin["num"]) not in used]
+        joined = sorted(n["name"] for n in data["nets"]
+                        if any(b == n["name"] or b.endswith("/" + n["name"]) for b in before))
+        return result(ed, files, sheet=sh.path, parts=len(pl.lib_ids),
+                      symbols=sum(len(u) for u in pl.units.values()), nets=len(data["nets"]),
+                      **stats, renamed=pl.renamed,
+                      **({"renamed_nets": net_renames} if net_renames else {}),
+                      **({"joined_existing_nets": joined} if joined else {}),
+                      unconnected_pins=loose[:50], unconnected_count=len(loose),
+                      output=output[-30:])
 
 
 def _set_flag(sym, flag: str, on: bool) -> None:

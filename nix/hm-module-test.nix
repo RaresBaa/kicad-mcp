@@ -15,6 +15,7 @@ let
         options = {
           home.packages = lib.mkOption { type = lib.types.listOf lib.types.package; };
           home.activation = lib.mkOption { type = lib.types.attrsOf lib.types.anything; };
+          home.file = lib.mkOption { type = lib.types.attrsOf lib.types.anything; };
           home.homeDirectory = lib.mkOption { type = lib.types.str; };
           xdg.configHome = lib.mkOption { type = lib.types.str; };
         };
@@ -30,6 +31,7 @@ let
             userLibrary = "/libs";
             environmentFile = "@home@/secrets.env";
             claudeCode.registerMcp = true;
+            claudeCode.installSkill = true;
           };
         };
       }
@@ -40,6 +42,7 @@ let
   launcher = lib.getExe cfg.programs.kicad-mcp.finalPackage;
 in
 assert cfg.home.packages == [ cfg.programs.kicad-mcp.finalPackage ];
+assert builtins.pathExists "${cfg.home.file.".claude/skills/kicad".source}/SKILL.md";
 runCommand "kicad-mcp-hm-module" { nativeBuildInputs = [ jq ]; } ''
   set -euo pipefail
   home=$PWD/home

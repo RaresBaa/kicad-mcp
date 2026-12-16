@@ -169,7 +169,7 @@ Names are indicative.
   - `sch_export(pdf|svg|dxf|netlist[kicad|spice|orcad…]|bom)`.
   - `sch_bom(group_by, fields)`, returned as structured rows.
   - `render_schematic`.
-- **Optional:** `sch_from_skidl(code)`, which generates a netlist/schematic from SKiDL for big circuits (phase 7).
+- **Optional:** `sch_from_skidl(code)`, which generates a netlist/schematic from SKiDL for big circuits (done 2026-12-16).
 
 ### PCB (`pcb_`), IPC live / file offline
 - **Read:**
@@ -860,6 +860,33 @@ Three problems that come up again and again in real projects.
     or the plugin installed by KiCad's plugin manager, run with KiCad's Python.
   - `open=true` shows the page to the user.
 
+### Phase 7, third part as built (SKiDL import), 2026-12-16
+- `sch_from_skidl(schematic, code | file, sheet, power_symbols, stub, timeout)`:
+  - Runs the script with a separate Python that has skidl 2.2.1 (`$KICAD_MCP_SKIDL_PYTHON`,
+    else the server's own Python or `python3` if either can import it). The package sets
+    it (`withSkidl`, default on); skidl's closure is about 1 GiB, which is why it is
+    not a dependency of the server itself.
+  - A small runner points skidl's KICAD9 tool at the stock symbol folder and at every
+    folder holding a library the project's tables list, runs the script, and writes the
+    default circuit's parts, nets and NC pins as JSON. skidl's start-up warnings are
+    dropped from the reported output.
+  - Library files map back to lib-table nicknames (else the file stem), so a part's
+    lib_id is what KiCad uses. Parts that are not from a KiCad library are refused.
+  - Multi-unit parts get one symbol per unit that has a used pin; common (unit 0)
+    pins go on the first placed unit.
+  - Parts are placed in rows, connected ones together (breadth-first over nets with
+    fewer than 8 pins). Nets named like a power symbol (GND, +3V3) get power symbols,
+    others labels on short stubs; NC pins get no-connect flags. The paper grows
+    A4 → A0 while the parts do not fit.
+  - References taken in the schematic are renumbered (`renamed`). SKiDL's own net
+    names (N$1, …) are renumbered when the schematic already has them; named nets
+    join existing ones on purpose (`joined_existing_nets`).
+  - One save, checked with KiCad's netlist: each script net must be one KiCad net and
+    no two script nets may share one; otherwise nothing is written.
+  - 160 parts take about 8 s. Parsed symbol libraries are now cached by file (mtime,
+    size, inode): the stock Device library took 0.75 s to parse on every placement.
+    A bulk edit also caches symbol pins and boxes until a symbol is added.
+
 ### Parts, rules and simulation, added 2026-12-14
 - **Personal library:** a `KICAD_MCP_USER_LIB` setting (for example `~/kicad-libs`, kept in
   git) that imports, blocks and generated parts go to, registered in KiCad's global lib
@@ -890,7 +917,12 @@ Three problems that come up again and again in real projects.
 
 ### Agent guidance
 - **Server `instructions`:** the workflow (status → read → plan → edit → verify → render), units, addressing, and the open-file rules.
-- **A `skills/kicad/` skill** documenting the KiCad 10 file formats and common pitfalls, so that direct file edits by the agent are correct when no tool fits.
+- **A `skills/kicad/` skill** documenting the KiCad 10 file formats and common pitfalls, so that direct file edits by the agent are correct when no tool fits (done 2026-12-16).
+  - Facts in it were checked against KiCad 10.0.8. A wire end on the middle of
+    another wire connects only with a junction there. A hidden `power_in` pin still
+    joins a global net named after the pin. The mirror applies after the rotation.
+  - The package installs it under `share/kicad-mcp/skills`. The Home Manager option
+    `claudeCode.installSkill` links it into `~/.claude/skills/kicad`.
 - **MCP resources** for `kicad://project/...` summaries and the action-name list.
 
 ---
@@ -953,7 +985,7 @@ Each phase ends with tests and an updated tool list.
 | 4 | **Schematic editing**, done 2026-12-14 | Symbol placement (lib cache, instances, hierarchy paths), label-based `sch_connect`, wires/power/no-connect, bulk fields, annotate, replace, sheets; netlist-verified | 2 weeks |
 | 5 | **Libraries**, done 2026-12-15 | `sym_` create/edit with auto-layout and the pin-table importer; `fp_` IPC-7351 generators; lib table management; symbol↔footprint check | 1.5 weeks |
 | 6 | **Flow glue** | `pcb_update_from_schematic` (chosen in phase 0), `prj_check_portable`/`prj_make_portable`, design blocks (`block_*`), `pcb_replicate_layout`, `lib_import_lcsc`/`lib_import_zip`, fab DRC rule presets, `sch_simulate` (ngspice), Freerouting (DSN → SES → IPC commit), `fab_package` presets, parts sourcing, current-capacity and impedance checks on a real board, the HM module with API enablement, the VM live test (all done 2026-12-16) | 1.5 weeks |
-| 7 | **Review + extras** | `review_*`, KiKit panelization, iBOM (done 2026-12-16); SKiDL import, the kicad skill, README | ongoing |
+| 7 | **Review + extras**, done 2026-12-16 | `review_*`, KiKit panelization, iBOM, SKiDL import, the kicad skill, README | 1 week |
 | 8 | **KiCad 11** | Switch schematic, library and project-open to IPC behind the same tools; add the headless `api-server` (live PCB tools then work without a GUI); drop the SWIG helper | when 11 ships (2027) |
 
 The first useful release is after phase 2: read-only, checks, renders and calculators. Phase 3 adds live PCB work.

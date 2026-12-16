@@ -56,6 +56,9 @@ wire is wanted. sch_set_fields edits fields in bulk (Footprint, MPN, Datasheet, 
 sch_move drags label stubs along; it and sch_delete/sch_replace_symbol list the pins
 whose connections changed. Every edit is checked against KiCad's netlist and undone
 if KiCad cannot load the result. Run sch_erc and look at a render when done.
+For a big or regular circuit, sch_from_skidl draws a whole SKiDL (Python) netlist at
+once: parts from KiCad libraries placed in rows, nets joined by labels and power
+symbols, all checked against KiCad's netlist; arrange it with sch_move afterwards.
 
 Editing a board needs it open in the PCB editor (pcb_open opens it); only pcb_move
 (without flipping), pcb_lock and pcb_delete also work on a closed .kicad_pcb, written

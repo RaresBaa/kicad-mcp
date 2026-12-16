@@ -50,11 +50,13 @@
         let
           inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) kicad-python kikit;
           python = pkgs.python3.withPackages (p: [ p.mcp p.jeepney kicad-python p.pytest p.hatchling ]);
+          skidlPython = pkgs.python3.withPackages (p: [ p.skidl ]);
         in
         {
           default = pkgs.mkShell {
             packages = [ python pkgs.kicad pkgs.librsvg pkgs.poppler-utils pkgs.freerouting pkgs.easyeda2kicad pkgs.ngspice pkgs.interactive-html-bom kikit pkgs.xvfb-run pkgs.xwininfo pkgs.imagemagick pkgs.uv ];
             env.UV_PYTHON_DOWNLOADS = "never";
+            env.KICAD_MCP_SKIDL_PYTHON = "${skidlPython}/bin/python3";
             shellHook = ''export PYTHONPATH="$PWD/src''${PYTHONPATH:+:$PYTHONPATH}"'';
           };
         });
@@ -74,6 +76,7 @@
               ];
             } ''
             export HOME=$TMPDIR
+            export KICAD_MCP_SKIDL_PYTHON=${pkgs.python3.withPackages (p: [ p.skidl ])}/bin/python3
             cp -r ${./.}/. src-copy && chmod -R u+w src-copy && cd src-copy
             PYTHONPATH=src pytest -q tests/integration
             touch $out

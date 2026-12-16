@@ -184,3 +184,53 @@ def test_make_portable(app, tmp_path, monkeypatch):
     assert "proj/proj-lib.pretty/R_0603_1608Metric.kicad_mod" in names
     assert "proj/proj-lib.3dshapes/part.step" in names
     assert not any(n.endswith(".lck") for n in names)
+
+
+SKIDL = """
+from skidl import *
+vin, gnd, v33, mid = Net("VIN"), Net("GND"), Net("+3V3"), Net("MID")
+u = Part("Regulator_Linear", "AMS1117-3.3")
+cin = Part("Device", "C", value="10u")
+vin += u["VI"], cin[1]
+gnd += u["GND"], cin[2]
+v33 += u["VO"]
+op = Part("Amplifier_Operational", "LM358")
+r1, r2 = Part("Device", "R", value="10k"), Part("Device", "R", value="10k")
+r1[1] += v33
+mid += r1[2], r2[1], op[3]
+r2[2] += gnd
+op[1] += op[2]
+op[8] += v33
+op[4] += gnd
+op[5] += NC; op[6] += NC; op[7] += NC
+print("parts", len(default_circuit.parts))
+"""
+
+
+def test_sch_from_skidl(app, tmp_path):
+    from kicad_mcp import errors
+    from kicad_mcp.services import skidlimport
+    try:
+        skidlimport.python()
+    except errors.KicadError:
+        pytest.skip("no Python with SKiDL")
+    sch = call(app, "prj_create", folder=str(tmp_path / "p"), name="p")["schematic"]
+    r = call(app, "sch_from_skidl", schematic=sch, code=SKIDL)
+    # LM358 is three symbols (two amplifiers and the power unit).
+    assert r["parts"] == 5 and r["symbols"] == 7 and r["no_connects"] == 3
+    assert r["power_nets"] == ["+3V3", "GND"] and r["unconnected_count"] == 0
+    assert r["output"] == ["parts 5"]
+    nets = {n["name"]: sorted(n["pins"]) for n in call(app, "sch_nets", schematic=sch)["nets"]}
+    assert nets["/MID"] == ["R1.2", "R2.1", "U2.3"]
+    assert nets["+3V3"] == ["R1.1", "U1.2", "U2.8"]
+    assert sorted(n for k, n in nets.items() if "U2.1" in n) == [["U2.1", "U2.2"]]
+
+    again = call(app, "sch_from_skidl", schematic=sch, code=SKIDL)
+    assert again["renamed"]["U2"] == "U4" and again["renamed"]["R1"] == "R3"
+    assert again["renamed_nets"] == {"N$1": "N$2"}
+    assert "MID" in again["joined_existing_nets"]
+    nets = {n["name"]: sorted(n["pins"]) for n in call(app, "sch_nets", schematic=sch)["nets"]}
+    assert nets["/MID"] == ["R1.2", "R2.1", "R3.2", "R4.1", "U2.3", "U4.3"]
+
+    bad = error(app, "sch_from_skidl", schematic=sch, code="from skidl import *\n1/0\n")
+    assert "ZeroDivisionError" in bad["message"] and bad["details"]["line"] == 2
