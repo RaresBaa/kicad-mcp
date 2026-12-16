@@ -40,3 +40,9 @@ def register(app) -> None:
             "window_screenshots": winshot.status(),
             "fixes": fixes,
         }
+
+    @app.resource("kicad://status", "status", "KiCad status",
+                  "What is installed and running: kicad-cli, the IPC API, open boards, "
+                  "the tool profile, and fixes")
+    def status_resource() -> dict[str, Any]:
+        return kicad_status()

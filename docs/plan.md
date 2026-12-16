@@ -4,7 +4,7 @@ An MCP server that lets AI agents work with **all of KiCad 10**: the project man
 schematic editor, PCB editor, symbol and footprint libraries/editors, fabrication outputs,
 and engineering calculators. It ships as a Nix flake.
 
-Status: plan, 2026-12-14 (decisions: GPL-3.0-or-later; no guictl dependency; sourcing APIs decided later). Target is KiCad 10.0.x (10.0.8 locally), with a planned path to KiCad 11.
+Status: plan, 2026-12-14 (decisions: GPL-3.0-or-later; no guictl dependency; sourcing APIs decided later). Target is KiCad 10.0.x (10.0.8 locally). KiCad 11 is out of scope until it is released.
 
 ---
 
@@ -17,8 +17,7 @@ Status: plan, 2026-12-14 (decisions: GPL-3.0-or-later; no guictl dependency; sou
 | **IPC API** (protobuf over nng; `kicad-python` / `kipy` 0.9.x) | **PCB editor only** is real. It covers items (footprints, tracks, arcs, vias, pads, zones, shapes, text, dimensions, groups), commits (one undo step each), selection, nets/connectivity, stackup (read), layers, origins, title block, zone refill, `RunAction`, save/revert, hit-test, `InteractiveMoveItems`, `InjectDrcError`, and variants. The common handler adds text variables and net classes. **Schematic** handler is a stub (no GetItems, update/delete TODO). **No handler** in the symbol editor, footprint editor or project manager. **No** open/close document, DRC, plot/export, design rules or place-from-library. | Live PCB editing with undo |
 | **kicad-cli 10** | ERC, DRC (`--schematic-parity`, `--refill-zones --save-board`), sch export (netlist, BOM, PDF, SVG, DXF, python-bom XML), pcb export (Gerber, drill, pos, IPC-2581, ODB++, IPC-D-356, STEP/STPZ/GLB/STL/BREP/XAO/VRML/PLY/U3D, 3D PDF, SVG/PDF/DXF/PS, stats), `pcb render` (raytraced PNG/JPEG), `pcb import` (Altium, Eagle, PADS, CADSTAR, Fabmaster, P-CAD, SolidWorks PCB), sym/fp SVG export, all `upgrade`s, and `jobset run` | Checks, exports, renders, imports |
 | **Files** (S-expressions; `.kicad_pro` is JSON) | Everything is in the files. Edits are only safe while the matching editor does not have the file open, since editors don't reload by themselves. | Schematics, symbol and footprint libraries, lib tables, project settings, custom DRC rules (`.kicad_dru`), and board edits when no PCB editor is open |
-| **SWIG `pcbnew`** | Deprecated, still shipped in 10 (`python3Packages.kicad`), **removed in 11**. Runs headless. | Only the few things nothing else can do: Specctra DSN export for Freerouting. Run it in a subprocess with KiCad's own Python so it never enters our process. |
-| **KiCad 11** (2027) | Adds an experimental-then-stable schematic API, library API, open/close/create documents, update PCB from schematic, design rules, plotting/jobs over IPC, and a headless `kicad-cli api-server` | Migration target: backends are swappable so tools don't change |
+| **SWIG `pcbnew`** | Deprecated, still shipped in 10 (`python3Packages.kicad`). Runs headless. | Only the few things nothing else can do: Specctra DSN export for Freerouting. Run it in a subprocess with KiCad's own Python so it never enters our process. |
 
 Local facts:
 - This machine's KiCad build has IPC (`libkiapi.so`).
@@ -53,7 +52,7 @@ Claude Code ─MCP stdio─▶ kicad-mcp (Python, mcp SDK)
                                ├─ cli      → kicad-cli subprocess (ERC/DRC/export/render/import)
                                ├─ ipc      → kipy → /tmp/kicad/api.sock → running pcbnew (live PCB)
                                ├─ files    → lossless S-expr CST + JSON (sch, sym, mod, libtables, pro, dru, pcb-offline)
-                               ├─ pcbnew   → subprocess in KiCad's Python (DSN export only; gone in 11)
+                               ├─ pcbnew   → subprocess in KiCad's Python (DSN export only)
                                └─ router   → freerouting subprocess
 ```
 
@@ -263,7 +262,10 @@ Names are indicative.
     when the part turns. Other wires ending on a pin are stretched.
   - **Results:** move, delete and replace report every pin whose set of connected pins
     changed. Sheet pins can be connected as `SHEETNAME.PIN`.
-  - **Not done:** text boxes, bus wiring, and keeping a .bak file. Edits need the
+  - **Text boxes** (done 2026-12-16): `sch_add_text(box=[w, h])` writes a `text_box`
+    with `at` as its top-left corner and margins of 0.75 × the text size, as KiCad does.
+    `kicad-cli sch upgrade` loads and saves it back unchanged.
+  - **Not done:** bus wiring, and keeping a .bak file. Edits need the
     schematic closed in KiCad, which cannot reload it in 10.0.
   Phase 4 is complete.
 
@@ -282,7 +284,30 @@ Names are indicative.
   - Courtyard, silkscreen, fab layer, pin-1 marker and 3D model path are generated too.
 - **Edit:** `fp_create(raw pads)`, `fp_edit_pads`, `fp_set_3d_model(path, offset, rot)`, `fp_delete`.
 - **Library files:** `fp_lib_create`, `fp_lib_upgrade`.
-- **Board ↔ library:** `pcb_update_footprint_from_lib(refs)` (live via IPC, by replacing pads and graphics).
+- **Board ↔ library:** `pcb_update_footprint_from_lib(refs)` (live via IPC, by replacing pads and graphics), done 2026-12-16:
+  - **Which footprints differ** is KiCad's own DRC check `lib_footprint_mismatch`. It works
+    headless in kicad-cli. It runs on a temporary copy with that rule and
+    `lib_footprint_issues` forced on, with the project's other files linked in so
+    `${KIPRJMOD}` libraries resolve. With no refs, every footprint it reports is updated.
+  - **`footprint=`** swaps the named parts for another library footprint (KiCad's Change
+    Footprint).
+  - **Kept from the board:** position, rotation, side, lock, pad nets (by pad number;
+    pads that no longer exist are reported), field values, reference and value text
+    placement, custom fields, DNP/BOM/position-file flags, clearance overrides and the
+    schematic link.
+  - **From the library:** pads, graphics, 3D models and the other attributes.
+  - **Bottom side:** footprints are built on the front at 180 − angle, then flipped.
+    KiCad's flip mirrors x about the footprint position and negates text angles.
+    Custom fields can't be updated afterwards, so they are pre-mirrored. Reference and
+    value placement is restored by an update after the flip.
+  - **Checked:** live tests switch a footprint, force-reload a bottom-side part, and
+    update parts after their library pads changed. KiCad's check passes on all of them
+    afterwards.
+  - **Builder fix:** KiCad's check showed that footprints built for the API, by this tool,
+    `pcb_add_footprint` and `pcb_update_from_schematic`, were losing net-tie pad groups,
+    zone-connection settings (footprint and pad), clearance, mask and paste overrides,
+    thermal spoke settings and jumper groups. All of them are now carried over. In a
+    `jumper_pad_groups` list the parser takes the first quoted name as the list's head.
 
 ### Phase 5 as built (libraries)
 - **Tools:** `lib_create`, `lib_add`, `lib_remove`, `lib_upgrade`; `sym_create` (pins
@@ -321,9 +346,20 @@ Names are indicative.
 - **`sym_check`:** finds pins without a pad (no-connect pins are listed separately)
   and numbered pads without a pin. With a schematic it checks every placed part
   against its cached symbol.
-- **Not done:** `pcb_update_footprint_from_lib` (phase 6); J-lead, molded-body
-  (SOD/SMA/tantalum) and MELF generators; graphics in symbols other than a box; and
-  De Morgan body styles in `sym_create`.
+- **More generators** (done 2026-12-16):
+  - `molded` (SOD, SMA/SMB/SMC, tantalum, molded inductors) uses IPC-7352's goals:
+    toe 0.35, heel 0, side 0.03, round-off 0.01. KiCad's stock tantalum footprints use
+    the same goals. With the body sizes from KiCad's generator, Kemet-A and -B match
+    its pads exactly. The older "molded" entry was IPC-7351B's tantalum row with toe
+    and heel swapped, and was never used.
+  - `melf` uses the IPC-7351B cylindrical end-cap goals (toe 0.4, heel 0.1, side 0.05,
+    nominal).
+  - `jlead` makes SOJ, or PLCC with `quad=true`, using the J-lead goals from KiCad's
+    yaml. PLCC pin 1 is in the middle of the top side, counting anticlockwise.
+  - Polarized two-terminal parts get a chamfered fab corner and silkscreen wrapped round
+    pin 1's end.
+- **Not done:** graphics in symbols other than a box; and De Morgan body styles in
+  `sym_create`.
   Phase 5 is complete.
 
 ### Fabrication (`fab_`)
@@ -923,7 +959,13 @@ Three problems that come up again and again in real projects.
     joins a global net named after the pin. The mirror applies after the rotation.
   - The package installs it under `share/kicad-mcp/skills`. The Home Manager option
     `claudeCode.installSkill` links it into `~/.claude/skills/kicad`.
-- **MCP resources** for `kicad://project/...` summaries and the action-name list.
+- **MCP resources** (done 2026-12-16):
+  - `kicad://status`, `kicad://projects` (under the server's working folder) and
+    `kicad://project/{name}`, looked up by name, so no paths come in through URIs.
+  - `kicad://guide` is the skill's text without its front matter. The wheel ships it as
+    `kicad_mcp/guide.md` (hatch force-include).
+  - No action-name list: RunAction stays restricted to a fixed set, so the list would
+    be of no use to a client.
 
 ---
 
@@ -986,7 +1028,6 @@ Each phase ends with tests and an updated tool list.
 | 5 | **Libraries**, done 2026-12-15 | `sym_` create/edit with auto-layout and the pin-table importer; `fp_` IPC-7351 generators; lib table management; symbol↔footprint check | 1.5 weeks |
 | 6 | **Flow glue** | `pcb_update_from_schematic` (chosen in phase 0), `prj_check_portable`/`prj_make_portable`, design blocks (`block_*`), `pcb_replicate_layout`, `lib_import_lcsc`/`lib_import_zip`, fab DRC rule presets, `sch_simulate` (ngspice), Freerouting (DSN → SES → IPC commit), `fab_package` presets, parts sourcing, current-capacity and impedance checks on a real board, the HM module with API enablement, the VM live test (all done 2026-12-16) | 1.5 weeks |
 | 7 | **Review + extras**, done 2026-12-16 | `review_*`, KiKit panelization, iBOM, SKiDL import, the kicad skill, README | 1 week |
-| 8 | **KiCad 11** | Switch schematic, library and project-open to IPC behind the same tools; add the headless `api-server` (live PCB tools then work without a GUI); drop the SWIG helper | when 11 ships (2027) |
 
 The first useful release is after phase 2: read-only, checks, renders and calculators. Phase 3 adds live PCB work.
 
@@ -997,6 +1038,6 @@ The first useful release is after phase 2: read-only, checks, renders and calcul
 - **kipy/KiCad version skew:** `check_version()` raises on newer KiCad. Pin kipy 0.9.x for 10.x and show the mismatch in `kicad_status`. Nixpkgs `kicad` (10.0.9) and a user's system KiCad can differ.
 - **Footprint creation over IPC** needs the full proto (phase 0 confirmed text paste is a stub): build `FootprintInstance` from the parsed `.kicad_mod`.
 - **Modal dialogs** opened by `RunAction` freeze the API until closed by hand: never run actions outside the allowlist.
-- **Schematic writes while eeschema is open:** refuse by default. The real fix arrives with KiCad 11's schematic API.
-- **Freerouting** needs Java 25, and DSN export needs SWIG (gone in 11, where IPC plotting/export should replace it).
+- **Schematic writes while eeschema is open:** refuse by default.
+- **Freerouting** needs Java 25, and DSN export needs SWIG.
 - **Tool sprawl:** keep the default profile small and measure against plain file editing on a few tasks, as ProductOfAmerica did.

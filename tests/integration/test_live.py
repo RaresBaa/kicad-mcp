@@ -287,6 +287,81 @@ def test_update_from_schematic(app, pcbnew):
     assert "R4" in {f["ref"] for f in call(app, "pcb_items", types=["footprint"])["items"]}
 
 
+def _ref_text(app, ref):
+    from kicad_mcp.services import live
+    src = live.require_live(app, None)
+    with app.ipc.mapped():
+        t = live.footprints(src.board, [ref])[ref].proto.reference_field.text
+    return (t.text.position.x_nm, t.text.position.y_nm,
+            round(t.text.attributes.angle.value_degrees, 3), t.layer)
+
+
+def _pads(app, ref):
+    return {p["number"]: p["net"] for p in call(app, "pcb_get_footprint", ref=ref)["pads"]}
+
+
+def test_update_footprint_from_lib(app):
+    plan = call(app, "pcb_update_footprint_from_lib", dry_run=True)
+    assert plan["updated"] == [] and not plan["changed"]
+
+    r18 = call(app, "pcb_get_footprint", ref="R18")
+    text, nets = _ref_text(app, "R18"), _pads(app, "R18")
+    new = "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal"
+    out = call(app, "pcb_update_footprint_from_lib", refs=["R18"], footprint=new)
+    assert out["updated"] == [{"ref": "R18", "from": r18["footprint"], "to": new}]
+    assert out["undo_steps"] == 1 and "still_differ" not in out and "pads_gone" not in out
+    got = call(app, "pcb_get_footprint", ref="R18")
+    assert got["footprint"] == new and got["at"] == r18["at"]
+    assert _pads(app, "R18") == nets and _ref_text(app, "R18") == text
+
+    # Bottom side: flipped back after the rebuild, text where it was, matching the library.
+    steps = out["undo_steps"]
+    steps += call(app, "pcb_move", refs=["C1"], side="bottom", rotation=30)["undo_steps"]
+    c1 = call(app, "pcb_get_footprint", ref="C1")
+    text, nets = _ref_text(app, "C1"), _pads(app, "C1")
+    out = call(app, "pcb_update_footprint_from_lib", refs=["C1"], footprint=c1["footprint"])
+    steps += out["undo_steps"]
+    assert "still_differ" not in out and "problems" not in out
+    got = call(app, "pcb_get_footprint", ref="C1")
+    assert (got["at"], got["rotation"], got["side"]) == (c1["at"], 30, "bottom")
+    assert _pads(app, "C1") == nets and _ref_text(app, "C1") == text
+    plan = call(app, "pcb_update_footprint_from_lib", refs=["C1", "R18"], dry_run=True)
+    assert plan["up_to_date"] == ["C1", "R18"] and plan["updated"] == []
+    with pytest.raises(Exception, match="needs refs"):
+        call(app, "pcb_update_footprint_from_lib", footprint=new)
+    call(app, "pcb_undo", steps=steps)
+    assert call(app, "pcb_get_footprint", ref="R18")["footprint"] == r18["footprint"]
+
+
+def test_update_footprint_after_library_edit(app, pcbnew):
+    proj = pcbnew[1].parent
+    pro = str(pcbnew[1].with_suffix(".kicad_pro"))
+    call(app, "lib_create", kind="fp", path=str(proj / "Mine.pretty"), project=pro)
+    call(app, "fp_copy", source="Resistor_SMD:R_0603_1608Metric", lib="Mine", project=pro)
+    steps = 0
+    for ref, side in (("R200", "top"), ("R201", "bottom")):
+        steps += call(app, "pcb_add_footprint", footprint="Mine:R_0603_1608Metric", ref=ref,
+                      at=[220, 40 + len(ref)], rotation=90, side=side,
+                      nets={"1": "GND", "2": "VCC"})["undo_steps"]
+    assert call(app, "pcb_update_footprint_from_lib", dry_run=True)["updated"] == []
+    text = {r: _ref_text(app, r) for r in ("R200", "R201")}
+
+    call(app, "fp_edit_pads", lib_id="Mine:R_0603_1608Metric", project=pro,
+         set=[{"number": "1", "size": [1.0, 1.1]}, {"number": "2", "size": [1.0, 1.1]}])
+    plan = call(app, "pcb_update_footprint_from_lib", dry_run=True)
+    assert [u["ref"] for u in plan["updated"]] == ["R200", "R201"]
+    out = call(app, "pcb_update_footprint_from_lib")
+    steps += out["undo_steps"]
+    assert "still_differ" not in out and "problems" not in out
+    for r in ("R200", "R201"):
+        got = call(app, "pcb_get_footprint", ref=r)
+        assert {p["number"]: p["net"] for p in got["pads"]} == {"1": "GND", "2": "VCC"}
+        assert all(p["size"] == [1.0, 1.1] for p in got["pads"])
+        assert _ref_text(app, r) == text[r]
+    assert call(app, "pcb_update_footprint_from_lib", dry_run=True)["updated"] == []
+    call(app, "pcb_undo", steps=steps)
+
+
 def r3_fpid(app, board):
     return call(app, "pcb_get_footprint", ref="R3")["footprint"]
 

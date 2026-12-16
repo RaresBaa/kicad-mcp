@@ -17,8 +17,8 @@ by reading the result back.
 |---|---|
 | Projects | status, project info and settings, create, portability check and fix, archive |
 | Schematic | read symbols, nets and pins; place, connect (net labels), power, wires, sheets, fields, annotate, replace; ERC, BOM, export; simulate with ngspice; draw a whole circuit from [SKiDL](https://github.com/devbisme/skidl) code |
-| Board | overview, footprints, nets, items, stackup; move, align, route, vias, zones, outline, text; DRC with markers in KiCad; update from schematic; replicate a layout across channels; autoroute with Freerouting; current-capacity and impedance checks |
-| Libraries | search; create and edit symbols (including from a datasheet pin table); IPC-7351B footprint generators; import LCSC parts and SnapEDA/Ultra Librarian zips; library tables |
+| Board | overview, footprints, nets, items, stackup; move, align, route, vias, zones, outline, text; DRC with markers in KiCad; update from schematic; update or swap footprints from their library; replicate a layout across channels; autoroute with Freerouting; current-capacity and impedance checks |
+| Libraries | search; create and edit symbols (including from a datasheet pin table); IPC-7351B footprint generators (chip, molded, MELF, gull-wing, J-lead, QFN, BGA and more); import LCSC parts and SnapEDA/Ultra Librarian zips; library tables |
 | Reuse | design blocks: save a sheet with its layout, place it in another project, keep copies in sync |
 | Fabrication | Gerbers, drill, positions, IPC-2581, ODB++, STEP, PDF; design-rule presets and order packages for JLCPCB, PCBWay, OSH Park or generic; KiKit panels; interactive HTML BOM |
 | Review | power tree, decoupling, missing data, ESD on connectors, silkscreen, and one combined report |
@@ -26,7 +26,7 @@ by reading the result back.
 | Calculators | 17: trace width and current, vias, impedance, clearance, fusing, E-series, dividers, filters, LED resistors, crystal caps, I²C pull-ups, thermal |
 | Images | `screenshot` renders the board, schematic, symbol, footprint or 3D view (with a mm grid on request), or grabs KiCad's real window |
 
-There are 142 tools in the `full` profile.
+There are 143 tools in the `full` profile.
 
 ## Requirements
 
@@ -106,13 +106,22 @@ Any other MCP client (stdio):
 Then ask the agent to start with `kicad_status`. It reports what is running and
 what is missing, with the fix for each.
 
+The server also offers MCP resources, for clients that show them:
+
+| URI | Content |
+|---|---|
+| `kicad://status` | the same report as `kicad_status` |
+| `kicad://projects` | KiCad projects under the server's working folder |
+| `kicad://project/{name}` | one of those projects: files, text variables, net classes, sheets, open files |
+| `kicad://guide` | the KiCad 10 file-format guide from the kicad skill below |
+
 ### Profiles
 
 | Profile | Tools | Gives |
 |---|---|---|
 | `read` (default) | 76 | reading, checks, exports, renders, calculators |
-| `edit` | 140 | plus editing schematics, boards and libraries |
-| `full` | 142 | plus the autorouter and reverting the board to its saved file |
+| `edit` | 141 | plus editing schematics, boards and libraries |
+| `full` | 143 | plus the autorouter and reverting the board to its saved file |
 
 ## How it treats your files
 
@@ -155,7 +164,8 @@ what is missing, with the fix for each.
 break them: uuids, the Y axis of symbol libraries, junctions, instance paths, nets
 by name on boards, and lib tables. An agent can then edit a file correctly by hand
 when no tool fits. Copy the folder to `~/.claude/skills/kicad`, or use the Home
-Manager option above.
+Manager option above. Clients without skills can read the same text as the
+`kicad://guide` resource.
 
 ## Development
 

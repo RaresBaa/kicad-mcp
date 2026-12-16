@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from urllib.parse import quote as quote_uri
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -57,6 +58,27 @@ def register(app) -> None:
         """Project summary: files, text variables, net classes, sheets, and which files
         are currently open in KiCad (lock files)."""
         return find_project(project).info()
+
+    @app.resource("kicad://projects", "projects", "KiCad projects",
+                  "KiCad projects under the server's working folder, each with the URI "
+                  "of its summary")
+    def projects_resource() -> dict[str, Any]:
+        found = list_projects(Path.cwd(), 4)
+        for p in found:
+            p["uri"] = f"kicad://project/{quote_uri(p['name'], safe='')}"
+        return {"root": str(Path.cwd()), "projects": found}
+
+    @app.resource("kicad://project/{name}", "project", "KiCad project summary",
+                  "Files, text variables, net classes, sheets and open files of a project "
+                  "under the working folder, by name")
+    def project_resource(name: str) -> dict[str, Any]:
+        found = [p for p in list_projects(Path.cwd(), 4) if p["name"] == name]
+        if len(found) != 1:
+            raise errors.KicadError(
+                errors.NOT_FOUND if not found else errors.INVALID_ARGUMENT,
+                f"{len(found) or 'no'} projects named {name!r} under {Path.cwd()}",
+                hint="use prj_info with the project's path")
+        return find_project(found[0]["project"]).info()
 
     @app.tool(title="Project settings")
     def prj_settings(project: ProjectPath,

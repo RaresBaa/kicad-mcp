@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Annotated, Any
 
 from pydantic import Field
@@ -230,6 +231,176 @@ def register(app) -> None:
                     for v in parity[:20]]
         return {**out, **src.describe(), "saved": False, "undo_steps": steps}
 
+    @app.tool("edit", title="Update footprints from library", idempotent=True)
+    def pcb_update_footprint_from_lib(
+            refs: Annotated[list[str] | None, Field(
+                description="References to update; default every footprint that differs "
+                            "from its library copy")] = None,
+            footprint: Annotated[str | None, Field(
+                description="Library footprint (lib:name) to switch them to instead, like "
+                            "KiCad's Change Footprint; needs refs")] = None,
+            reset_text: Annotated[bool, Field(
+                description="Place reference and value text as in the library instead of "
+                            "keeping their board placement")] = False,
+            board: BoardPath = None,
+            dry_run: Annotated[bool, Field(
+                description="Only list what would change")] = False,
+            check: Annotated[bool, Field(
+                description="Compare the updated footprints with the library again "
+                            "afterwards")] = True,
+            ) -> dict[str, Any]:
+        """Reload footprints on the open board from their library, like KiCad's Update
+        Footprints from Library, or swap them for another library footprint (Change
+        Footprint). Position, rotation, side, lock, pad nets, fields, DNP/BOM/position-file
+        flags, overrides set on the board and the schematic link are kept; pads, graphics,
+        3D models and the other attributes come from the library. Which footprints differ
+        is decided by KiCad's own library check. One undo step (plus up to two for
+        bottom-side footprints); nothing is saved until pcb_save. Tracks stay where they
+        were: run pcb_drc afterwards."""
+        from ..services.sources import board_file_for_cli
+        if footprint and not refs:
+            raise errors.KicadError(errors.INVALID_ARGUMENT, "footprint needs refs",
+                                    hint="name the references to switch to it")
+        src = live.require_live(app, board)
+        b = src.board
+        with app.ipc.mapped():
+            haves = {h.ref: h for h in (_have(fp) for fp in b.get_footprints())}
+        unknown = [r for r in refs or [] if r not in haves]
+        if unknown:
+            raise errors.KicadError(errors.NOT_FOUND, f"not on the board: {', '.join(unknown)}")
+
+        def lib_check() -> tuple[dict[str, str], list[str]]:
+            with board_file_for_cli(app.ipc, src) as path:
+                return pcbsync.library_check(app.cli, path, src.path.parent)
+
+        problems: list[str] = []
+        up_to_date: list[str] = []
+        if footprint:
+            targets = list(dict.fromkeys(refs or []))
+        else:
+            differ, problems = lib_check()
+            if refs:
+                targets = [r for r in dict.fromkeys(refs) if r in differ]
+                up_to_date = [r for r in refs if r not in differ
+                              and not any(p.startswith(f"{r}:") for p in problems)]
+            else:
+                targets = sorted(differ, key=pcbsync.natural)
+        plan = [{"ref": r, "from": haves[r].fpid, "to": footprint or haves[r].fpid}
+                for r in targets]
+        base: dict[str, Any] = {"updated": plan}
+        if up_to_date:
+            base["up_to_date"] = up_to_date
+        if dry_run or not targets:
+            out = {**base, "dry_run": dry_run, "changed": False}
+            if problems:
+                out["problems"] = problems
+            return {**out, **src.describe(), "saved": False, "undo_steps": 0}
+
+        from kipy.board_types import FootprintInstance
+        from kipy.proto.board import board_types_pb2 as t
+
+        from ..services import fpbuild
+        protos, kept, lost = [], [], {}
+        for r in targets:
+            h = haves[r]
+            try:
+                nick, root = pcbsync.load_footprint(footprint or h.fpid, src.path.parent)
+            except errors.KicadError as e:
+                problems.append(f"{r}: {e.message}")
+                continue
+            old = h.obj.proto
+            bottom = _bottom(h.obj)
+            deg = h.obj.orientation.degrees
+            pads = {p.value(0) for p in root.lists("pad")}
+            nets = {n: net for n, net in h.pads if n and net and n in pads}
+            gone = sorted({f"{n} ({net})" for n, net in h.pads if n and net and n not in pads},
+                          key=pcbsync.natural)
+            if gone:
+                lost[r] = gone
+            with app.ipc.mapped():
+                proto, skipped = fpbuild.build(
+                    root, nick, (old.position.x_nm, old.position.y_nm),
+                    180 - deg if bottom else deg,  # the flip that follows turns it back
+                    h.ref, h.value, nets, lambda n: layer_id(b, n))
+            if skipped:
+                problems.append(f"{r}: left out of the footprint: "
+                                f"{', '.join(sorted(set(skipped)))}")
+            _keep_board_data(proto, old)
+            for a in old.definition.items:
+                if a.type_url.endswith(".Field"):
+                    f = t.Field()
+                    a.Unpack(f)
+                    f.ClearField("id")
+                    f.text.ClearField("id")
+                    if bottom:
+                        _unflip_text(f.text, old.position.x_nm, b)
+                    a2 = type(a)()
+                    a2.Pack(f)
+                    proto.definition.items.append(a2)
+            if not reset_text and not bottom:
+                for name in ("reference_field", "value_field"):
+                    _keep_placement(getattr(proto, name), getattr(old, name))
+            protos.append(FootprintInstance(proto))
+            kept.append((h, bottom, deg))
+
+        steps = 0
+        with commit(app, b, "update footprints from library"):
+            b.remove_items([h.obj for h, _, _ in kept])
+            created = b.create_items(protos) if protos else []
+        steps += 1
+        verify(len(created) == len(protos), "footprints created")
+        flips = [h.ref for h, bottom, _ in kept if bottom]
+        with app.ipc.mapped():
+            by_ref = {live.ref_of(fp): fp for fp in b.get_footprints()}
+            if flips:
+                b.flip_items([by_ref[r] for r in flips if r in by_ref])
+                steps += 1
+                by_ref = {live.ref_of(fp): fp for fp in b.get_footprints()}
+        fix = []
+        for h, bottom, deg in kept:
+            fp = by_ref.get(h.ref)
+            if fp is None or not bottom:
+                continue
+            turn = not live.same_angle(fp.orientation.degrees, deg)
+            if turn:
+                fp.orientation = live.angle(deg)
+            if not reset_text:
+                for name in ("reference_field", "value_field"):
+                    _keep_placement(getattr(fp.proto, name), getattr(h.obj.proto, name))
+            if turn or not reset_text:
+                fix.append(fp)
+        if fix:
+            with commit(app, b, "update footprints from library"):
+                b.update_items(fix)
+            steps += 1
+
+        with app.ipc.mapped():
+            after = {h.ref: h for h in (_have(fp) for fp in b.get_footprints())}
+        for h, bottom, deg in kept:
+            a = after.get(h.ref)
+            verify(a is not None, f"{h.ref} on the board")
+            p = a.obj
+            verify(live.same_point(p.position, h.obj.position), f"{h.ref} position")
+            verify(live.same_angle(p.orientation.degrees, deg), f"{h.ref} rotation")
+            verify(_bottom(p) == bottom, f"{h.ref} side")
+            want = {n: net for n, net in h.pads if n and net}
+            got = {n: net for n, net in a.pads if n in want}
+            verify(all(got.get(n) == net for n, net in want.items() if n in got),
+                   f"{h.ref} pad nets")
+
+        out: dict[str, Any] = {**base, "changed": True}
+        out["updated"] = [e for e in plan if e["ref"] in {h.ref for h, _, _ in kept}]
+        if lost:
+            out["pads_gone"] = lost
+        if check:
+            differ, _ = lib_check()
+            still = [h.ref for h, _, _ in kept if h.ref in differ]
+            if still:
+                out["still_differ"] = still
+        if problems:
+            out["problems"] = problems
+        return {**out, **src.describe(), "saved": False, "undo_steps": steps}
+
     def _free_area(b: Any, app) -> tuple[tuple[float, float], float]:
         """Where new footprints go: rows starting 5 mm below the board outline."""
         from kipy.proto.board.board_types_pb2 import BL_Edge_Cuts
@@ -250,3 +421,52 @@ def register(app) -> None:
 
 def _bottom(fp: Any) -> bool:
     return live.layer_name(fp.layer).startswith("B.")
+
+
+def _keep_board_data(new: Any, old: Any) -> None:
+    """What the board decides rather than the library: schematic link, BOM and DNP flags,
+    lock, the overrides set on the board, field contents."""
+    from kipy.proto.board import board_types_pb2 as t
+    for name in ("datasheet_field", "description_field"):
+        getattr(new, name).text.text.text = getattr(old, name).text.text.text
+    for o in (new.overrides, new.definition.overrides):
+        for f, v in old.overrides.ListFields():
+            if f.name == "zone_connection":
+                if v not in (t.ZCS_UNKNOWN, t.ZCS_INHERITED):
+                    o.zone_connection = v
+            else:
+                getattr(o, f.name).CopyFrom(v)
+    for name in ("symbol_path", "variants", "symbol_sheet_name",
+                 "symbol_sheet_filename", "symbol_footprint_filters", "symbol_units", "locked"):
+        new.ClearField(name)
+        if old.DESCRIPTOR.fields_by_name[name].message_type is None:
+            setattr(new, name, getattr(old, name))
+        elif isinstance(getattr(old, name), Sequence):
+            getattr(new, name).extend(getattr(old, name))
+        else:
+            getattr(new, name).CopyFrom(getattr(old, name))
+    for attrs in (new.attributes, new.definition.attributes):
+        for flag in ("not_in_schematic", "exclude_from_position_files",
+                     "exclude_from_bill_of_materials", "do_not_populate"):
+            setattr(attrs, flag, getattr(old.attributes, flag))
+
+
+def _keep_placement(dst: Any, src: Any) -> None:
+    text = dst.text.text.text
+    dst.text.text.CopyFrom(src.text.text)
+    dst.text.text.text = text
+    dst.text.layer = src.text.layer
+    dst.visible = src.visible
+
+
+def _unflip_text(text: Any, px: int, b: Any) -> None:
+    """Where a bottom-side text goes on the front copy, so KiCad's flip (mirror across
+    the footprint's x, angle negated) puts it back where it was."""
+    pos = text.text.position
+    pos.x_nm = 2 * px - pos.x_nm
+    a = text.text.attributes
+    a.angle.value_degrees = -a.angle.value_degrees % 360
+    a.mirrored = False
+    name = live.layer_name(text.layer)
+    if name.startswith("B."):
+        text.layer = layer_id(b, "F." + name[2:])

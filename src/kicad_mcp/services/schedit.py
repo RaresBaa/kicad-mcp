@@ -562,6 +562,20 @@ class SchematicEdit:
         self.touch(sheet)
         return uid
 
+    def add_text_box(self, sheet: SheetInstance, text: str, pt, box, size: float,
+                     angle: float) -> str:
+        uid = new_uuid()
+        margin = _r(size * 0.75)  # KiCad's default margin for a text size
+        self.insert(sheet.root, sexpr.build([
+            "text_box", text, ["exclude_from_sim", Sym("no")],
+            ["at", _r(pt[0]), _r(pt[1]), angle], ["size", _r(box[0]), _r(box[1])],
+            ["margins", margin, margin, margin, margin],
+            ["stroke", ["width", 0], ["type", Sym("default")]], ["fill", ["type", Sym("none")]],
+            ["effects", ["font", ["size", size, size]], ["justify", Sym("left"), Sym("top")]],
+            ["uuid", uid]]))
+        self.touch(sheet)
+        return uid
+
     # --- things hung on pins ---------------------------------------------------------
 
     def free(self, root: SList, pt) -> bool:

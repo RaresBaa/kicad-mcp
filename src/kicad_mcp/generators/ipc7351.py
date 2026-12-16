@@ -27,8 +27,13 @@ FILLETS: dict[str, dict] = {
                    "nominal": (0.2, 0, 0, 0.15), "least": (0.1, 0, -0.05, 0.1)},
     "chip": {"round": 0.05, "most": (0.55, 0, 0.05, 0.5),
              "nominal": (0.35, 0, 0, 0.25), "least": (0.15, 0, -0.05, 0.1)},
-    "molded": {"round": 0.05, "most": (0.8, 0.25, 0.01, 0.5),
-               "nominal": (0.2, 0.07, -0.05, 0.25), "least": (0.2, 0.07, -0.1, 0.1)},
+    # Inward L-leads under a molded body (tantalum, SOD, SMA): IPC-7352's goals, which
+    # KiCad's stock tantalum footprints use.
+    "molded": {"round": 0.01, "most": (0.55, 0.1, 0.05, 0.5),
+               "nominal": (0.35, 0, 0.03, 0.25), "least": (0.15, 0, 0.01, 0.1)},
+    # Cylindrical end caps (MELF), IPC-7351B.
+    "melf": {"round": 0.05, "most": (0.6, 0.2, 0.1, 0.5),
+             "nominal": (0.4, 0.1, 0.05, 0.25), "least": (0.2, 0.02, 0.01, 0.1)},
     "gullwing": {"round": 0.05, "most": (0.55, 0.45, 0.05, 0.5),
                  "nominal": (0.35, 0.35, 0.03, 0.25), "least": (0.15, 0.25, 0.01, 0.1)},
     "gullwing_fine": {"round": 0.05, "most": (0.55, 0.45, 0.01, 0.5),
@@ -40,7 +45,7 @@ FILLETS: dict[str, dict] = {
 }
 
 SOURCE = ("IPC-7351B land pattern equations; fillet goals as in KiCad's library "
-          "generator (ipc_7351b.yaml); F=0.1 mm, P=0.05 mm")
+          "generator (ipc_7351b.yaml; molded bodies from IPC-7352); F=0.1 mm, P=0.05 mm")
 
 
 def tol(v: float | list[float] | tuple[float, ...], default: float = 0.0) -> tuple[float, float]:

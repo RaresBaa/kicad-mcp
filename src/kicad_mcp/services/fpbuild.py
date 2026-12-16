@@ -28,6 +28,25 @@ STROKES = {"solid": "SLS_SOLID", "dash": "SLS_DASH", "dot": "SLS_DOT",
            "dash_dot": "SLS_DASHDOT", "dash_dot_dot": "SLS_DASHDOTDOT", "default": "SLS_DEFAULT"}
 FIELDS = {"Reference": "reference_field", "Value": "value_field",
           "Datasheet": "datasheet_field", "Description": "description_field"}
+ZONE_CONNECT = {0: "ZCS_NONE", 1: "ZCS_THERMAL", 2: "ZCS_FULL", 3: "ZCS_PTH_THERMAL"}
+
+
+def _zone_connection(node: SList) -> int:
+    from kipy.proto.board import board_types_pb2 as t
+    v = node.get_num("zone_connect", None)
+    return t.ZoneConnectionStyle.Value(ZONE_CONNECT.get(int(v), "ZCS_INHERITED")
+                                       if v is not None else "ZCS_INHERITED")
+
+
+def _margins(node: SList, mask: Any, paste: Any) -> None:
+    """Solder mask and paste overrides; only the ones the file sets."""
+    if node.find("solder_mask_margin") is not None:
+        mask.solder_mask_margin.value_nm = mm_to_nm(node.get_num("solder_mask_margin"))
+    if node.find("solder_paste_margin") is not None:
+        paste.solder_paste_margin.value_nm = mm_to_nm(node.get_num("solder_paste_margin"))
+    for key in ("solder_paste_margin_ratio", "solder_paste_ratio"):
+        if node.find(key) is not None:
+            paste.solder_paste_margin_ratio.value = node.get_num(key)
 
 
 class _Place:
@@ -199,6 +218,18 @@ def _pad(node: SList, place: _Place, layer: Callable[[str], int], net: str | Non
             ps.drill.start_layer, ps.drill.end_layer = t.BL_F_Cu, t.BL_B_Cu
         ox, oy = _xy(drill.find("offset"))
         cl.offset.x_nm, cl.offset.y_nm = mm_to_nm(ox), mm_to_nm(oy)
+    if node.find("clearance") is not None:
+        pad.copper_clearance_override.value_nm = mm_to_nm(node.get_num("clearance"))
+    for outer in (ps.front_outer_layers, ps.back_outer_layers):
+        _margins(node, outer.solder_mask_settings, outer.solder_paste_settings)
+    zs = ps.zone_settings
+    zs.zone_connection = _zone_connection(node)
+    if node.find("thermal_bridge_width") is not None:
+        zs.thermal_spokes.width.value_nm = mm_to_nm(node.get_num("thermal_bridge_width"))
+    if node.find("thermal_gap") is not None:
+        zs.thermal_spokes.gap.value_nm = mm_to_nm(node.get_num("thermal_gap"))
+    if node.find("thermal_bridge_angle") is not None:
+        zs.thermal_spokes.angle.value_degrees = node.get_num("thermal_bridge_angle")
     if shape == "custom":
         anchor = node.find_path("options", "anchor")
         cl.custom_anchor_shape = (t.PSS_CIRCLE if anchor and anchor.value() == "circle"
@@ -241,8 +272,24 @@ def build(root: SList, lib_nickname: str, at_nm: tuple[int, int], deg: float, re
     d.attributes.exclude_from_bill_of_materials = "exclude_from_bom" in flags
     d.attributes.allow_soldermask_bridges = "allow_soldermask_bridges" in flags
     d.attributes.do_not_populate = "dnp" in flags
-    # KiCad reads the instance's attributes; the definition's copy is kept in step.
+    o = d.overrides
+    if root.find("clearance") is not None:
+        o.copper_clearance.value_nm = mm_to_nm(root.get_num("clearance"))
+    _margins(root, o.solder_mask, o.solder_paste)
+    o.zone_connection = _zone_connection(root)
+    for group in root.lists("net_tie_pad_groups"):
+        for text in group.values():
+            d.net_ties.add().pad_number.extend(n.strip() for n in text.split(",") if n.strip())
+    d.jumpers.duplicate_names_are_jumpered = (
+        root.get("duplicate_pad_numbers_are_jumpers", "no") == "yes")
+    for group in root.lists("jumper_pad_groups"):
+        for names in group.lists():
+            # A group is a bare list of quoted names; the parser takes the first as its head.
+            d.jumpers.groups.add().pad_names.extend([names.head or "", *names.values()])
+    # KiCad reads the instance's attributes and overrides; the definition's copies are
+    # kept in step.
     fp.attributes.CopyFrom(d.attributes)
+    fp.overrides.CopyFrom(o)
 
     def add(msg: Any) -> None:
         a = any_pb2.Any()

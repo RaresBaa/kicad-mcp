@@ -14,7 +14,9 @@ What the API in KiCad 10 allows and what it doesn't:
 
 from __future__ import annotations
 
+import json
 import re
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -180,6 +182,48 @@ def load_footprint(lib_id: str, project_dir: Path) -> tuple[str, SList]:
         return nickname, sexpr.parse(file.read_text(encoding="utf-8")).root
     except (OSError, sexpr.SexprError) as e:
         raise errors.KicadError(errors.PARSE_FAILED, f"{file.name}: {e}") from None
+
+
+LIB_RULES = ("lib_footprint_mismatch", "lib_footprint_issues")
+
+
+def library_check(cli: Any, board: Path, project_dir: Path) -> tuple[dict[str, str], list[str]]:
+    """KiCad's own footprint-vs-library DRC check: the references whose footprint differs
+    from the library copy, and the footprints it could not compare (library or footprint
+    missing), as messages."""
+    with tempfile.TemporaryDirectory(prefix="kicad-mcp-") as tmp:
+        work = Path(tmp)
+        (work / board.name).write_bytes(board.read_bytes())
+        pro = next((p for p in (board.with_suffix(".kicad_pro"),
+                                project_dir / board.with_suffix(".kicad_pro").name)
+                    if p.is_file()), None)
+        data = json.loads(pro.read_text(encoding="utf-8")) if pro else {}
+        # The project may ignore these rules; this check needs them on.
+        sev = data.setdefault("board", {}).setdefault("design_settings", {}) \
+            .setdefault("rule_severities", {})
+        for rule in LIB_RULES:
+            sev[rule] = "warning"
+        (work / board.with_suffix(".kicad_pro").name).write_text(json.dumps(data, indent=2))
+        # ${KIPRJMOD} becomes this folder, so project-relative libraries must be here too.
+        for f in project_dir.iterdir():
+            target = work / f.name
+            if not target.exists() and not f.name.startswith("~") \
+                    and f.suffix not in (".kicad_pcb", ".kicad_pro", ".kicad_prl"):
+                target.symlink_to(f.resolve())
+        report = cli.drc(work / board.name, schematic_parity=False)
+    differ: dict[str, str] = {}
+    issues: list[str] = []
+    for v in report.get("violations", []):
+        if v.get("type") not in LIB_RULES:
+            continue
+        refs = [i.get("description", "").removeprefix("Footprint ").strip()
+                for i in v.get("items", [])]
+        if v["type"] == "lib_footprint_mismatch":
+            for r in refs:
+                differ[r] = v.get("description", "")
+        else:
+            issues.append(f"{', '.join(refs)}: {v.get('description', '')}")
+    return differ, issues
 
 
 def extent(root: SList) -> tuple[float, float, float, float]:

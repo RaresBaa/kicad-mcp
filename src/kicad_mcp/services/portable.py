@@ -17,7 +17,7 @@ from typing import Any
 from .. import errors, paths
 from ..backends import sexpr
 from ..model.board_file import BoardFile
-from ..model.library import FootprintLibrary, split_lib_id
+from ..model.library import split_lib_id
 from ..model.project import Project
 from ..model.schematic import Schematic
 

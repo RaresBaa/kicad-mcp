@@ -23,6 +23,44 @@ def test_land_matches_kicad_library(L, W, T, family, pad, center):
     assert ld.center == center
 
 
+# KiCad's Capacitor_Tantalum_SMD Kemet-A and -B, from the body sizes in its generator.
+@pytest.mark.parametrize("L,T,TW,pad,center", [
+    ((3.0, 3.4), (0.5, 1.0), (1.1, 1.3), [1.415, 1.39], 1.3525),
+    ((3.3, 3.7), (0.5, 0.9), (2.1, 2.3), [1.34, 2.39], 1.54),
+])
+def test_molded_matches_kicad_tantalum(L, T, TW, pad, center):
+    fp = g.molded(L, (1.4, 1.8), T, TW, prefix="CP")
+    p1, p2 = fp.pads
+    assert (p1.number, list(p1.size), p1.at) == ("1", pad, (-center, 0))
+    assert p2.at == (center, 0)
+
+
+def test_molded_and_melf_marks():
+    fp = g.molded((3.55, 3.85), (1.4, 1.8), (0.25, 0.4), (0.5, 0.7))
+    root = sexpr.parse(fp.text()).root
+    silk = [n for n in root.lists("fp_line") if n.get("layer") == "F.SilkS"]
+    # the silkscreen wraps round pin 1's end only
+    xs = [n.find(k).nums()[0] for n in silk for k in ("start", "end")]
+    pad1 = fp.pads[0]
+    assert min(xs) < pad1.at[0] - pad1.size[0] / 2 and max(xs) < fp.pads[1].at[0]
+    m = g.melf((3.3, 3.7), (1.5, 1.7), (0.25, 0.5), polarized=True, prefix="D")
+    assert m.name == "D_MELF_L3.5mm_D1.6mm" and m.report["land"]["family"] == "melf"
+    assert m.pads[0].size[1] > 1.6  # side fillet on the cylinder
+
+
+def test_plcc_pin_one_is_top_middle():
+    fp = g.jlead(44, 1.27, (17.4, 17.65), (0.5, 0.8), (0.33, 0.53), quad=True,
+                 body=(16.5, 16.5))
+    by = {p.number: p.at for p in fp.pads}
+    assert by["1"][0] == 0 and by["1"][1] < 0
+    assert by["2"][0] < 0 and by["2"][1] == by["1"][1]      # going left along the top
+    assert by["7"][0] < 0 and by["7"][1] < 0 and by["17"][1] > 0   # down the left side
+    assert by["44"][0] > 0 and by["44"][1] == by["1"][1]
+    assert fp.report["land_x"]["family"] == "jlead" and fp.name.startswith("PLCC-44")
+    soj = g.jlead(26, 1.27, (8.3, 8.6), (0.5, 0.8), (0.38, 0.51))
+    assert soj.name.startswith("SOJ-26") and soj.report["land"]["family"] == "jlead"
+
+
 def test_density_changes_toe():
     most = land((1.5, 1.7), (0.15, 0.4), (0.7, 0.95), "chip", "most")
     least = land((1.5, 1.7), (0.15, 0.4), (0.7, 0.95), "chip", "least")

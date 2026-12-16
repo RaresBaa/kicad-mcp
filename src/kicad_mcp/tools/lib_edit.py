@@ -498,13 +498,19 @@ def register(app) -> None:
     def fp_generate(
             lib: FpLib,
             kind: Annotated[Literal[tuple(fpgen.KINDS)], Field(  # type: ignore[valid-type]
-                description="chip, gullwing (SOIC/SOP/SSOP/TSSOP/MSOP), sot23, qfp, qfn (or "
-                            "DFN with dual=true), bga, pin_header, tht_axial, tht_radial, "
-                            "test_point or mounting_hole")],
+                description="chip, molded (SOD/SMA/tantalum), melf, gullwing "
+                            "(SOIC/SOP/SSOP/TSSOP/MSOP), jlead (SOJ, or PLCC with quad=true), "
+                            "sot23, qfp, qfn (or DFN with dual=true), bga, pin_header, "
+                            "tht_axial, tht_radial, test_point or mounting_hole")],
             params: Annotated[dict[str, Any], Field(description=(
                 "mm; a dimension is a number or [min, max] from the datasheet. "
                 "chip: size ('0603' or '1608') or body_length, body_width, terminal_length; "
                 "prefix R/C/L. "
+                "molded: body_length (with leads), body_width, terminal_length, "
+                "terminal_width?, polarized, prefix D/CP/L. "
+                "melf: body_length, diameter, terminal_length (end cap), polarized, prefix. "
+                "jlead: pins, pitch, span (outside the J bends), lead_length, lead_width, "
+                "body, quad?, span_y?, pins_x?. "
                 "gullwing: pins, pitch, span (lead tip to tip), lead_length, lead_width, "
                 "body [w, l], ep [w, l]?, prefix. "
                 "sot23: pins 3/5/6. "

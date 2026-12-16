@@ -26,6 +26,9 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/kicad_mcp"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"skills/kicad/SKILL.md" = "kicad_mcp/guide.md"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [

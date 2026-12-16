@@ -12,10 +12,11 @@ from typing import Any
 
 try:  # mcp >= 2
     from mcp.server.mcpserver import Image, MCPServer
-    from mcp.server.mcpserver.exceptions import ToolError
+    from mcp.server.mcpserver.exceptions import ResourceError, ToolError
 except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP as MCPServer, Image  # type: ignore[no-redef]
-    from mcp.server.fastmcp.exceptions import ToolError  # type: ignore[no-redef]
+    from mcp.server.fastmcp.exceptions import (  # type: ignore[no-redef]
+        ResourceError, ToolError)
 from mcp.types import ToolAnnotations
 
 from . import __version__, errors
@@ -68,7 +69,9 @@ saved until pcb_save. Edits don't check clearances: run pcb_drc afterwards, or
 pcb_drc_show to mark the violations in KiCad. pcb_add_footprint is for board-only parts
 (holes, fiducials, logos). After schematic edits, pcb_update_from_schematic brings the
 board in line (new parts land in rows below the board; dry_run=true lists the changes
-first). Use pcb_selection when the user says "this" or "these"; pcb_select points them
+first). pcb_update_footprint_from_lib reloads footprints that differ from their library
+(KiCad's own check decides which) or swaps them for another library footprint, keeping
+placement and nets. Use pcb_selection when the user says "this" or "these"; pcb_select points them
 at items, pcb_mark leaves review notes on the board as markers. pcb_autoroute runs
 Freerouting once parts are placed and net class widths and clearances are set; review
 its DRC summary. For repeated channels (copies of one hierarchical sheet), lay out
@@ -86,8 +89,9 @@ Libraries: lib_create makes a symbol or footprint library and adds it to the
 project's lib table (lib_add/lib_remove manage tables). sym_create draws a box
 symbol from a pin list or a pin table pasted from the datasheet; sym_edit_pins,
 sym_set_fields, sym_derive and sym_delete change symbols. fp_generate makes IPC-7351B
-footprints from the datasheet's min/max dimensions (chip, SOIC/SOP, SOT-23, QFP,
-QFN/DFN, BGA, headers, axial/radial THT, test points, mounting holes); fp_create
+footprints from the datasheet's min/max dimensions (chip, molded SOD/SMA/tantalum,
+MELF, SOIC/SOP, SOT-23, SOJ/PLCC, QFP, QFN/DFN, BGA, headers, axial/radial THT, test
+points, mounting holes); fp_create
 takes raw pads; fp_edit_pads and fp_set_fields (incl. 3D model) change them.
 KiCad's stock libraries are never written: sym_copy/fp_copy a part into your own
 library first. Every library write is loaded by kicad-cli before it replaces the
@@ -190,15 +194,34 @@ class App:
 
         return deco
 
+    def resource(self, uri: str, name: str, title: str, description: str,
+                 mime_type: str = "application/json") -> Callable:
+        """Register a resource; a dict result is sent as JSON."""
+
+        def deco(fn: Callable) -> Callable:
+            @functools.wraps(fn)
+            def wrapper(*args: Any, **kwargs: Any) -> str:
+                try:
+                    out = fn(*args, **kwargs)
+                except errors.KicadError as e:
+                    raise ResourceError(json.dumps(e.to_dict())) from None
+                return out if isinstance(out, str) else json.dumps(out, indent=1, default=str)
+
+            self.mcp.resource(uri, name=name, title=title, description=description,
+                              mime_type=mime_type)(wrapper)
+            return fn
+
+        return deco
+
 
 def build_app(config: Config) -> App:
     app = App(config)
-    from .tools import (blocks, calc, datasheet, fab, lib_edit, lib_import, library, parts, pcb,
+    from .tools import (blocks, calc, datasheet, fab, guide, lib_edit, lib_import, library, parts, pcb,
                         pcb_check, pcb_live, pcb_replicate, pcb_route, pcb_sync, portable, project, review,
                         sch_edit, schematic, screenshot, simulate, status)
     for module in (status, project, portable, schematic, sch_edit, simulate, pcb, pcb_check, pcb_live, pcb_sync,
                    pcb_route, pcb_replicate, blocks, library, lib_edit, lib_import, fab, parts,
-                   review, screenshot, calc, datasheet):
+                   review, screenshot, calc, datasheet, guide):
         module.register(app)
     return app
 

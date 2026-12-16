@@ -321,11 +321,19 @@ def register(app) -> None:
     @app.tool("edit", idempotent=False, title="Add schematic text")
     def sch_add_text(schematic: SchPath, text: str, at: Point,
                      size: Annotated[float, Field(description="Text height, mm")] = 1.27,
-                     angle: float = 0, sheet: Sheet = None) -> dict[str, Any]:
-        """Add a free text note (no electrical meaning)."""
+                     angle: float = 0,
+                     box: Annotated[list[float] | None, Field(
+                         min_length=2, max_length=2,
+                         description="Width and height, mm: a framed text box with `at` as "
+                                     "its top-left corner, the text wrapping inside")] = None,
+                     sheet: Sheet = None) -> dict[str, Any]:
+        """Add a free text note or a framed text box (no electrical meaning)."""
         root = root_schematic(schematic)
         ed = SchematicEdit(root)
-        uid = ed.add_text(ed.sheet(sheet), text, at, size, angle)
+        if box is not None and min(box) <= 0:
+            raise errors.KicadError(errors.INVALID_ARGUMENT, "box needs a positive width and height")
+        uid = (ed.add_text_box(ed.sheet(sheet), text, at, box, size, angle) if box
+               else ed.add_text(ed.sheet(sheet), text, at, size, angle))
         files, _ = commit(ed, root)
         return result(ed, files, uuid=uid)
 

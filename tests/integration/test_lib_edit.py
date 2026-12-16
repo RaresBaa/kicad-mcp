@@ -118,6 +118,12 @@ def test_footprints_and_check(app, project):
         ("bga", {"rows": 6, "cols": 6, "pitch": 0.8, "ball": 0.4}),
         ("pin_header", {"pins_per_row": 4, "rows": 2}),
         ("mounting_hole", {"drill": 3.2, "pad": 6, "screw": "M3"}),
+        ("molded", {"body_length": [4.8, 5.6], "body_width": [2.3, 2.9],
+                    "terminal_length": [0.75, 1.6], "terminal_width": [1.25, 1.65]}),
+        ("melf", {"body_length": [3.3, 3.7], "diameter": [1.5, 1.7],
+                  "terminal_length": [0.25, 0.5], "polarized": True, "prefix": "D"}),
+        ("jlead", {"pins": 28, "pitch": 1.27, "span": [12.3, 12.6], "lead_length": [0.5, 0.8],
+                   "lead_width": [0.33, 0.53], "quad": True, "pins_x": 7}),
     ]:
         out = call(app, "fp_generate", lib="myfp", kind=kind, params=params, project=pro)
         assert out["pads"] > 0, kind

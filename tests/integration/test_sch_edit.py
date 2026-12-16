@@ -176,3 +176,24 @@ def test_demo_round_trip_edit(app, demo):
     assert any(m["kind"] == "label" for m in found["matches"])
     assert any(m.get("ref") == "R1" and m["field"] == "MPN"
                for m in call(app, "sch_find", schematic=sch, text="X")["matches"])
+
+
+def test_text_and_text_box(app, project, tmp_path):
+    import subprocess
+
+    from kicad_mcp.backends import sexpr
+    call(app, "sch_add_text", schematic=project, text="note", at=[20, 20])
+    call(app, "sch_add_text", schematic=project, text="a longer note\nin a box", at=[20, 30],
+         box=[40, 12], size=1.524)
+    assert error(app, "sch_add_text", schematic=project, text="x", at=[0, 0],
+                 box=[0, 5])["code"] == "invalid_argument"
+    # KiCad loads and saves it back unchanged.
+    copy = tmp_path / "copy.kicad_sch"
+    shutil.copy(project, copy)
+    subprocess.run(["kicad-cli", "sch", "upgrade", "--force", str(copy)], check=True,
+                   capture_output=True, env={**__import__("os").environ, "LC_ALL": "C"})
+    box = sexpr.parse(copy.read_text()).root.find("text_box")
+    assert box.value(0) == "a longer note\nin a box"
+    assert box.find("at").nums() == [20, 30, 0] and box.find("size").nums() == [40, 12]
+    assert box.find("margins").nums() == [1.143] * 4
+    assert sexpr.parse(copy.read_text()).root.find("text").value(0) == "note"
