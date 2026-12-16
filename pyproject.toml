@@ -7,11 +7,31 @@ requires-python = ">=3.11"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 authors = [{ name = "RaresBaa" }]
+keywords = ["kicad", "mcp", "model-context-protocol", "pcb", "eda", "schematic", "ai-agents"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Manufacturing",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
+]
 dependencies = [
     "mcp>=1.9,<3",
     "kicad-python>=0.9.3,<0.10",
     "jeepney>=0.8; sys_platform == 'linux'",
 ]
+
+[project.urls]
+Homepage = "https://github.com/RaresBaa/kicad-mcp"
+Issues = "https://github.com/RaresBaa/kicad-mcp/issues"
+Releases = "https://github.com/RaresBaa/kicad-mcp/releases"
 
 [project.scripts]
 kicad-mcp = "kicad_mcp.server:main"

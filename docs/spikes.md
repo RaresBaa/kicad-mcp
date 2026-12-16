@@ -1,4 +1,4 @@
-# Phase 0 spike results
+# KiCad 10 API spike results
 
 Run on 2026-12-14 against KiCad 10.0.8 (nixpkgs build), kicad-python 0.9.3 from the
 PyPI wheel, and nixpkgs pynng 0.8.1. The fixture was the `pic_programmer` demo.

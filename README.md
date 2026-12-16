@@ -11,6 +11,9 @@ every change is one undo step. When nothing is open, it works on the files throu
 schematic edits against KiCad's own netlist (and undone if that fails), board edits
 by reading the result back.
 
+kicad-mcp is an independent project, not affiliated with or endorsed by the KiCad
+project.
+
 ## What it can do
 
 | Area | Tools |
@@ -22,7 +25,8 @@ by reading the result back.
 | Reuse | design blocks: save a sheet with its layout, place it in another project, keep copies in sync |
 | Fabrication | Gerbers, drill, positions, IPC-2581, ODB++, STEP, PDF; design-rule presets and order packages for JLCPCB, PCBWay, OSH Park or generic; KiKit panels; interactive HTML BOM |
 | Review | power tree, decoupling, missing data, ESD on connectors, silkscreen, and one combined report |
-| Datasheets | fetch, read text, find pages, open them for you |
+| Parts | search JLCPCB/LCSC parts with stock and price, assign part numbers, cost a BOM for a quantity |
+| Datasheets | fetch, read text, find pages, open them for you, save into the project; download reference designs from GitHub, GitLab or an archive |
 | Calculators | 17: trace width and current, vias, impedance, clearance, fusing, E-series, dividers, filters, LED resistors, crystal caps, I²C pull-ups, thermal |
 | Images | `screenshot` renders the board, schematic, symbol, footprint or 3D view (with a mm grid on request), or grabs KiCad's real window |
 
@@ -30,22 +34,26 @@ There are 143 tools in the `full` profile.
 
 ## Requirements
 
-- **KiCad 10** (its `kicad-cli` is required). For live board work, KiCad's API must
-  be on: Preferences → Plugins → *Enable KiCad API*, then restart KiCad.
-- Python 3.11+.
-- Optional, each enables some tools:
-  - `rsvg-convert` (librsvg): images
-  - poppler: datasheet text and pages
-  - Freerouting with Java 25: autorouting
-  - ngspice: simulation
-  - easyeda2kicad: LCSC import
-  - KiKit: panels
-  - InteractiveHtmlBom
-  - a Python with `skidl`: `sch_from_skidl`
+- **Linux.** macOS and Windows are not supported yet: the server looks for KiCad's
+  settings and API socket only where Linux keeps them.
+- **KiCad 10**, with `kicad-cli` on `PATH`. For live board work, KiCad's API must be
+  on: Preferences → Plugins → *Enable KiCad API*, then restart KiCad.
+- **Python 3.11+.**
 
-  The Nix package brings all of them.
+Everything else is optional; the Nix package brings all of it. A tool that needs a
+missing program says which one and how to get it.
 
-The code is developed and tested on Linux. The Nix package is Linux-only.
+| For | Install (Debian/Ubuntu names) |
+|---|---|
+| screenshots | `librsvg2-bin` (rsvg-convert) |
+| datasheets | `poppler-utils` |
+| `screenshot mode=window` | `x11-utils` and `imagemagick` on X11; `grim` or `spectacle` on Wayland |
+| `sch_simulate` | `ngspice` |
+| `pcb_autoroute` | Freerouting 2.6 and Java 25; set `KICAD_MCP_FREEROUTING_JAR` if it is not on `PATH` as `freerouting` |
+| `fab_panelize` | `pip install kikit` into the Python that has KiCad's `pcbnew` module |
+| `fab_ibom` | InteractiveHtmlBom (`generate_interactive_bom` on `PATH`, or `KICAD_MCP_IBOM`) |
+| LCSC imports | `pipx install easyeda2kicad` |
+| `sch_from_skidl` | a Python with `skidl` installed (`KICAD_MCP_SKIDL_PYTHON`) |
 
 ## Install
 
@@ -82,12 +90,14 @@ A NixOS module (`nixosModules.default`) installs the package system-wide.
 
 ### pip / uv
 
-```sh
-uv tool install git+https://github.com/RaresBaa/kicad-mcp
-# or: pip install git+https://github.com/RaresBaa/kicad-mcp
-```
+Install a release (its wheel is also attached to each GitHub release), or the
+latest commit:
 
-Install KiCad 10 and any optional tools you want yourself.
+```sh
+uv tool install git+https://github.com/RaresBaa/kicad-mcp@v0.1.0
+uv tool install git+https://github.com/RaresBaa/kicad-mcp
+# pipx install … works the same way
+```
 
 ## Connect a client
 
@@ -152,6 +162,7 @@ The server also offers MCP resources, for clients that show them:
 | `KICAD_MCP_KICAD_CLI` | `kicad-cli` | kicad-cli to use |
 | `KICAD_MCP_CLI_TIMEOUT_S` | `600` | kicad-cli timeout |
 | `KICAD_MCP_API_TIMEOUT_MS` | `10000` | KiCad API timeout |
+| `KICAD_API_SOCKET` | auto-detected | KiCad API socket (`ipc://…`), when several KiCads run or it is somewhere unusual |
 | `KICAD_MCP_PCBNEW_PYTHON` | searched | a Python that can `import pcbnew` (Specctra export for autorouting) |
 | `KICAD_MCP_SKIDL_PYTHON` | searched | a Python that can `import skidl` |
 | `KICAD_MCP_FREEROUTING_JAR` | `freerouting` on PATH | Freerouting jar |
@@ -178,6 +189,12 @@ nix flake check                      # plus integration, Home Manager and NixOS 
 
 The VM test starts a Sway session with the PCB editor and drives the installed
 server over stdio. It needs KVM.
+
+GitHub Actions runs the unit tests on Python 3.11 to 3.14 from an installed wheel,
+and `nix flake check`, on every push and pull request. To release, set the same
+version in `pyproject.toml`, `src/kicad_mcp/__init__.py` and `nix/package.nix`,
+then push a tag such as `v0.2.0`. When the checks pass, the workflow creates a
+GitHub release with the wheel, the sdist and generated notes.
 
 ## License
 
