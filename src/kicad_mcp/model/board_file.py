@@ -12,13 +12,29 @@ from .. import errors
 from ..backends import sexpr
 
 
-def net_name(node: sexpr.SList) -> str:
-    """(net "VCC") in KiCad 10, (net 3 "VCC") in older files."""
-    net = node.find("net")
-    if net is None:
-        return ""
-    vals = net.values()
-    return vals[-1] if vals else ""
+class NetTable:
+    """Item nets in either file style: (net 3) with top-level (net 3 "name")
+    declarations, or KiCad 10's (net "name")."""
+
+    def __init__(self, root: sexpr.SList) -> None:
+        self.names = {int(n.atoms()[0].number()): n.value(1, "") or ""
+                      for n in root.lists("net") if len(n.atoms()) >= 2}
+
+    def of(self, node: sexpr.SList) -> str:
+        if node.head == "zone" and node.get("net_name") is not None:
+            return node.get("net_name") or ""
+        net = node.find("net")
+        if net is None:
+            return ""
+        atoms = net.atoms()
+        if not atoms:
+            return ""
+        if atoms[-1].is_string or len(atoms) > 1:
+            return atoms[-1].value
+        try:
+            return self.names.get(int(atoms[0].number()), "")
+        except ValueError:
+            return atoms[0].value
 
 
 @dataclass
@@ -71,6 +87,10 @@ class BoardFile:
         if self.root.head != "kicad_pcb":
             raise errors.KicadError(errors.PARSE_FAILED, "not a .kicad_pcb file")
         self.path = path
+        self.net_table = NetTable(self.root)
+
+    def net_of(self, node: sexpr.SList) -> str:
+        return self.net_table.of(node)
 
     @classmethod
     def load(cls, path: Path) -> BoardFile:
@@ -142,7 +162,7 @@ class BoardFile:
                 number=p.value(0, ""), type=p.value(1, ""), shape=p.value(2, ""),
                 at=[round(pos[0] + dx, 6), round(pos[1] + dy, 6)],
                 size=size.nums() if size else [], drill=drill_nums[0] if drill_nums else None,
-                layers=layers.values() if layers else [], net=net_name(p),
+                layers=layers.values() if layers else [], net=self.net_of(p),
                 pin_function=p.get("pinfunction", "") or "", pin_type=p.get("pintype", "") or ""))
         attr = fp.find("attr")
         return Footprint(
@@ -163,7 +183,7 @@ class BoardFile:
         names: set[str] = set()
         for node in self.root.walk():
             if node.head in ("pad", "segment", "arc", "via", "zone"):
-                n = net_name(node)
+                n = self.net_of(node)
                 if n:
                     names.add(n)
         return sorted(names)
@@ -178,7 +198,7 @@ class BoardFile:
                 if kind == "arc" and t.find("mid") is not None:
                     length = _arc_length(s, t.find("mid").nums(), e)
                 out.append({"kind": kind, "start": s, "end": e, "width": t.get_num("width"),
-                            "layer": t.get("layer"), "net": net_name(t),
+                            "layer": t.get("layer"), "net": self.net_of(t),
                             "length": round(length, 6), "uuid": t.get("uuid")})
         return out
 
@@ -188,7 +208,7 @@ class BoardFile:
             layers = v.find("layers")
             out.append({"at": v.find("at").nums(), "size": v.get_num("size"),
                         "drill": v.get_num("drill"), "layers": layers.values() if layers else [],
-                        "net": net_name(v), "type": v.value(0) if v.atoms() else "through",
+                        "net": self.net_of(v), "type": v.value(0) if v.atoms() else "through",
                         "uuid": v.get("uuid")})
         return out
 
@@ -196,7 +216,7 @@ class BoardFile:
         out = []
         for z in self.root.lists("zone"):
             layers = z.find("layers") or z.find("layer")
-            out.append({"net": net_name(z), "layers": layers.values() if layers else [],
+            out.append({"net": self.net_of(z), "layers": layers.values() if layers else [],
                         "name": z.get("name"), "priority": z.get_num("priority", 0),
                         "uuid": z.get("uuid")})
         return out

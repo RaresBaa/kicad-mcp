@@ -24,6 +24,7 @@ from typing import Any
 from .. import errors, paths
 from ..backends import sexpr
 from ..backends.sexpr import SList
+from ..model.board_file import NetTable
 from ..units import mm_to_nm
 from .replicate import Part, Xf
 
@@ -304,31 +305,6 @@ def link_of(sheet: SList) -> str | None:
 
 def _path(fp: SList) -> tuple[str, ...]:
     return tuple(x for x in (fp.get("path") or "").split("/") if x)
-
-
-class NetTable:
-    """Item nets in either file style: (net 3) with top-level (net 3 "name")
-    declarations, or KiCad 10's (net "name")."""
-
-    def __init__(self, root: SList) -> None:
-        self.names = {int(n.atoms()[0].number()): n.value(1, "") or ""
-                      for n in root.lists("net") if len(n.atoms()) >= 2}
-
-    def of(self, node: SList) -> str:
-        if node.head == "zone" and node.get("net_name") is not None:
-            return node.get("net_name") or ""
-        net = node.find("net")
-        if net is None:
-            return ""
-        atoms = net.atoms()
-        if not atoms:
-            return ""
-        if atoms[-1].is_string or len(atoms) > 1:
-            return atoms[-1].value
-        try:
-            return self.names.get(int(atoms[0].number()), "")
-        except ValueError:
-            return atoms[0].value
 
 
 def item_points(node: SList) -> list[tuple[float, float]]:

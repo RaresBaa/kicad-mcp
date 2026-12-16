@@ -516,7 +516,6 @@ Three problems that come up again and again in real projects.
     clearance errors, all against text on copper, which the DSN export leaves out;
     the result points this out.
 - **Still to do in phase 6:**
-  - current-capacity and impedance checks;
   - the HM module and the VM live test;
   - routing only some nets (Freerouting's command line has no net selection).
 
@@ -688,6 +687,54 @@ Three problems that come up again and again in real projects.
   the up-down counter (workbook analysis, data file) and pic_programmer (unmodelled
   parts listed).
 
+### Phase 6, seventh part as built (board checks), 2026-12-16
+- `pcb_check_current_capacity(currents?, temp_rise, standard, modifier, plating_um)`
+  and `pcb_check_impedance(net_class?, nets?, target_ohm?, target_diff_ohm?,
+  tolerance_pct)`, read-level, on the live board or the file. Both use the
+  calculators, so they agree with `calc_trace_current`, `calc_via` and
+  `calc_impedance`.
+- **Currents:** the `currents` argument or project text variables
+  `CURRENT_<key>` ("2A", "500mA"), where a key is a net (leading `/` optional), a net
+  glob or a net class. A named net beats a glob, a glob beats a class; the argument
+  overrides a variable. Empty classes and keys that match nothing are warned about.
+- **Net classes:** a live board answers `GetNetClassForNets` (which includes
+  classes set by directive labels); for a file, the project's
+  `netclass_assignments` and `netclass_patterns` are matched.
+- **Current check:** tracks grouped by layer and width, copper thickness per layer
+  from the stackup (35 µm assumed and warned when missing), outer or inner layer;
+  each group gives capacity, the width needed and UUIDs of undersized segments.
+  Vias chained within 3 diameters form a group that shares the current (barrel area,
+  IPC-2221 external, like `calc_via`); short groups give the via count needed.
+  Pours on the net are listed, not checked. A flagged branch may carry less than the
+  net's total: stated in the assumptions.
+- **Impedance:** Z0 per layer and width from the stackup (neighbouring copper as
+  planes; microstrip or off-centre stripline; mask ignored). Pairs are nets ending
+  `+`/`-` or `P`/`N`. The edge gap is measured: for each segment of the positive
+  net, the nearest parallel, overlapping segment of the negative net on the same
+  layer within max(4·w, 0.5 mm); arcs by their chords. Coupled length per
+  (width, gap) and the uncoupled rest are reported. Pieces shorter than
+  max(1 mm, 10% of the coupled length) are marked `short` (pad breakouts) and don't
+  decide the status. Targets: arguments, else a number in the class name (`90ohm`,
+  `USB_90R`). That target is a Zdiff when the class holds pairs, so control nets
+  caught by the same pattern get none. Width and gap that differ from the class are
+  `class_mismatch`. Without arguments: nets of impedance-named classes, else every
+  routed pair. Boards without a stackup use KiCad's 2-layer default (2 layers only).
+- **Found on the way:** boards saved before KiCad 10 give tracks and vias only a net
+  code (`(net 3)`), so `pcb_nets` and every file read of tracks showed codes for
+  names. The board model now resolves codes through the net table (moved from the
+  design-block code, which already did this).
+- **Checked on the demos:** cm5_minima: 14 of 18 pairs within 10% of their 90/100 Ω
+  class (0.13/0.25 mm on 0.099 mm prepreg gives 107 Ω with mask ignored); the four
+  HDMI pairs flag a 1.7 mm stretch at a 0.37 mm gap. StickHub's USB (0.15/0.15 mm on
+  1.6 mm two-layer) is 163 Ω, as expected without impedance control. Tiny Tapeout's
+  usbdiff class (0.23/0.165 mm over 0.068 mm prepreg) is 62 Ω: its stackup and
+  class don't match.
+- **Tests:** unit (old-format nets, currents, key priority, capacity equal to the
+  calculators, via groups, missing stackup, pair detection, class targets, measured
+  gap and Zdiff, uncoupled length, class mismatch, control nets in a pair class);
+  integration on cm5_minima (text variables and override, pours, 18 pairs, a
+  not-found class); live: net classes from KiCad with the project file hidden.
+
 ### Parts, rules and simulation, added 2026-12-14
 - **Personal library:** a `KICAD_MCP_USER_LIB` setting (for example `~/kicad-libs`, kept in
   git) that imports, blocks and generated parts go to, registered in KiCad's global lib
@@ -780,7 +827,7 @@ Each phase ends with tests and an updated tool list.
 | 3 | **Live PCB (IPC)**, done 2026-12-14 | The `pcb_` read/placement/routing/copper/mechanical/view tools, `screenshot` view mode on the live board (visible layers, selection crop) and window mode (KDE/wlroots/GNOME/X11 backends), commits and undo, verify-after-write, DRC via a temp copy and marker injection, offline file fallback for basic edits | 1.5–2 weeks |
 | 4 | **Schematic editing**, done 2026-12-14 | Symbol placement (lib cache, instances, hierarchy paths), label-based `sch_connect`, wires/power/no-connect, bulk fields, annotate, replace, sheets; netlist-verified | 2 weeks |
 | 5 | **Libraries**, done 2026-12-15 | `sym_` create/edit with auto-layout and the pin-table importer; `fp_` IPC-7351 generators; lib table management; symbol↔footprint check | 1.5 weeks |
-| 6 | **Flow glue** | `pcb_update_from_schematic` (chosen in phase 0), `prj_check_portable`/`prj_make_portable`, design blocks (`block_*`), `pcb_replicate_layout`, `lib_import_lcsc`/`lib_import_zip`, fab DRC rule presets, `sch_simulate` (ngspice), Freerouting (DSN → SES → IPC commit), `fab_package` presets, parts sourcing, current-capacity and impedance checks on a real board, the HM module with API enablement, the VM live test | 1.5 weeks |
+| 6 | **Flow glue** | `pcb_update_from_schematic` (chosen in phase 0), `prj_check_portable`/`prj_make_portable`, design blocks (`block_*`), `pcb_replicate_layout`, `lib_import_lcsc`/`lib_import_zip`, fab DRC rule presets, `sch_simulate` (ngspice), Freerouting (DSN → SES → IPC commit), `fab_package` presets, parts sourcing, current-capacity and impedance checks on a real board (all done 2026-12-16); still open: the HM module with API enablement, the VM live test | 1.5 weeks |
 | 7 | **Review + extras** | `review_*`, KiKit panelization, iBOM, SKiDL import, the kicad skill, README | ongoing |
 | 8 | **KiCad 11** | Switch schematic, library and project-open to IPC behind the same tools; add the headless `api-server` (live PCB tools then work without a GUI); drop the SWIG helper | when 11 ships (2027) |
 

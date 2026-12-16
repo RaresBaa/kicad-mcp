@@ -57,6 +57,18 @@ def test_reads_are_live(app, pcbnew):
     assert by_path["source"].startswith("kicad (live")
 
 
+def test_checks_use_the_live_net_classes(app, monkeypatch):
+    from kicad_mcp.tools import pcb_check
+    monkeypatch.setattr(pcb_check, "_settings", lambda src: {})  # only KiCad can answer
+    r = call(app, "pcb_check_current_capacity", currents={"POWER": "1.5A"})
+    assert r["source"].startswith("kicad (live")
+    assert {e["net"] for e in r["nets"]} == {"GND", "VCC"}
+    assert all(e["from"].startswith("POWER") for e in r["nets"])
+    z = call(app, "pcb_check_impedance", nets=["VCC"], target_ohm=50)
+    vcc = z["results"][0]
+    assert vcc["net_class"] == "POWER" and vcc["segments"][0]["z0_ohm"] > 0
+
+
 def test_move_rotate_flip_and_undo(app):
     before = fp(app, "C1")
     out = call(app, "pcb_move", refs=["C1"], to=[120, 60], rotation=90)

@@ -212,3 +212,36 @@ def test_file_edits_when_kicad_has_the_board_closed(app, demo, tmp_path):
     gone = call(app, "pcb_delete", board=str(board), refs=["U1"])["deleted"]
     assert gone[0]["ref"] == "U1"
     assert call(app, "pcb_overview", board=str(board))["counts"]["footprints"] == 62
+
+
+def test_board_checks_on_a_real_board(app, demo):
+    folder = demo("cm5_minima")
+    board = str(folder / "CM5_MINIMA_3.kicad_pcb")
+    nets = call(app, "pcb_nets", board=board, name="+5V")["nets"]
+    assert nets and nets[0]["track_length_mm"] > 0  # old files name track nets by code
+
+    pro = folder / "CM5_MINIMA_3.kicad_pro"
+    settings = json.loads(pro.read_text())
+    settings["text_variables"] = {"CURRENT_+5V": "3A", "CURRENT_/USB_C.D_*": "50mA"}
+    pro.write_text(json.dumps(settings))
+    r = call(app, "pcb_check_current_capacity", board=board, currents={"+5V": 0.1})
+    by_net = {e["net"]: e for e in r["nets"]}
+    assert by_net["+5V"]["current_a"] == 0.1 and by_net["+5V"]["from"] == "+5V"
+    assert by_net["/USB_C.D_P"]["status"] == "ok"
+    assert "text variable CURRENT_/USB_C.D_*" in by_net["/USB_C.D_N"]["from"]
+    r = call(app, "pcb_check_current_capacity", board=board)
+    five = next(e for e in r["nets"] if e["net"] == "+5V")
+    assert five["status"] == "undersized" and five["zones_on"]
+    assert all(t["copper_um"] == 35 for t in five["tracks"] if t["layer"] == "F.Cu")
+
+    z = call(app, "pcb_check_impedance", board=board)
+    assert z["checked"]["pairs"] == 18
+    usb = next(e for e in z["results"] if e.get("pair") == ["/USB_C.D_P", "/USB_C.D_N"])
+    assert usb["net_class"] == "90ohm" and usb["status"] == "ok"
+    assert 85 < usb["segments"][0]["zdiff_ohm"] < 100
+    rst = next(e for e in z["results"] if e.get("net") == "/CM5/PCIE_PI.nRST")
+    assert rst["status"] == "no_target"
+    z = call(app, "pcb_check_impedance", board=board, nets=["/CM5/ETH_PI.TRD0_N"])
+    assert z["checked"] == {"nets": 0, "pairs": 1}
+    with pytest.raises(Exception, match="not_found"):
+        call(app, "pcb_check_impedance", board=board, net_class="75ohm")
