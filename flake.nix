@@ -41,6 +41,9 @@
         ];
       };
 
+      homeManagerModules.default = import ./nix/hm-module.nix self;
+      nixosModules.default = import ./nix/nixos-module.nix self;
+
       devShells = forAllSystems (pkgs:
         let
           kicad-python = self.packages.${pkgs.stdenv.hostPlatform.system}.kicad-python;
@@ -73,6 +76,15 @@
             PYTHONPATH=src pytest -q tests/integration
             touch $out
           '';
+          hm-module = pkgs.callPackage ./nix/hm-module-test.nix {
+            module = self.homeManagerModules.default;
+            scripts = pkgs.callPackage ./nix/scripts.nix { };
+          };
+          # Needs KVM (the nixos-test system feature).
+          live-vm = pkgs.callPackage ./nix/vm-test.nix {
+            nixosModule = self.nixosModules.default;
+            scripts = pkgs.callPackage ./nix/scripts.nix { };
+          };
         });
     };
 }

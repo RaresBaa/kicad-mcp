@@ -516,7 +516,6 @@ Three problems that come up again and again in real projects.
     clearance errors, all against text on copper, which the DSN export leaves out;
     the result points this out.
 - **Still to do in phase 6:**
-  - the HM module and the VM live test;
   - routing only some nets (Freerouting's command line has no net selection).
 
 ### Phase 6, third part as built (replicate layout), 2026-12-15
@@ -735,6 +734,46 @@ Three problems that come up again and again in real projects.
   integration on cm5_minima (text variables and override, pours, 18 pairs, a
   not-found class); live: net classes from KiCad with the project file hidden.
 
+### Phase 6, eighth part as built (Home Manager and NixOS modules), 2026-12-16
+- **`homeManagerModules.default`**, `programs.kicad-mcp`: `enable`, `package`,
+  `profile` (read/edit/full), `offline`, `userLibrary`, `extraEnv` and
+  `environmentFile` (a KEY=value file outside the store, read at every start, for
+  secrets). They are baked into a launcher, `finalPackage`, which goes on the
+  user's PATH, so every MCP client gets the same settings.
+- **`enableKicadApi`** (default on): on activation, `api.enable_server = true` is
+  merged into `kicadConfigDir/kicad_common.json` with jq; the rest of the file is
+  kept, and the file is created when missing (KiCad fills in the other settings).
+  A symlink or a file that isn't a JSON object is left alone with a message.
+  Writes are atomic and only happen when something changes.
+- **`claudeCode.registerMcp`** (default off): adds or replaces `mcpServers.<serverName>`
+  (stdio, the launcher) in `claudeCode.configFile` (`~/.claude.json`) the same way,
+  keeping every other key.
+- **`nixosModules.default`**: `programs.kicad-mcp.enable` and `package`, installed
+  system-wide. The API switch and client registration are per user, so they stay
+  in Home Manager.
+- **Tests:** a flake check (`hm-module`) evaluates the module against a stub of
+  the Home Manager options it uses, runs its activation on sample files (keys
+  kept, server added, a second run changes nothing), runs the launcher (profile,
+  offline, library, secrets file, arguments) and runs the merge on a missing file,
+  a non-JSON file and a symlink. Also checked by hand: evaluation with real Home
+  Manager (`homeManagerConfiguration`) and a minimal `nixosSystem`.
+
+### Phase 6, ninth part as built (VM live test), 2026-12-16
+- Flake check `live-vm` (`runNixOSTest`, needs KVM): a NixOS VM with the NixOS
+  module, a user auto-logged into sway (pixman renderer) and KiCad. The user's
+  KiCad config gets the API switched on by the Home Manager module's merge script,
+  then pcbnew opens the pic_programmer demo from sway.
+- An MCP client (the Python SDK over stdio) starts the installed `kicad-mcp` with
+  the session's environment and checks: the tool list, `kicad_status` (API on,
+  connected through the default `/tmp/kicad/api.sock`, the sway backend offered),
+  a live `pcb_overview`, `screenshot mode=window` grabbed by swaymsg and grim, a
+  `pcb_move` with `pcb_undo`, and `pcb_check_current_capacity` live.
+- The sandbox integration check already runs the live suite under Xvfb, so the VM
+  covers what it can't: the installed wrapper over real MCP stdio, socket
+  discovery without a pinned socket, the API switch as a user gets it, and the
+  Wayland window grab. The run takes under a minute; the VM's screen is kept as
+  `pcbnew.png` in the output.
+
 ### Parts, rules and simulation, added 2026-12-14
 - **Personal library:** a `KICAD_MCP_USER_LIB` setting (for example `~/kicad-libs`, kept in
   git) that imports, blocks and generated parts go to, registered in KiCad's global lib
@@ -811,7 +850,7 @@ kicad-mcp/
 - **`devShells.default`**: uv + python + kicad + freerouting, `UV_PYTHON_DOWNLOADS=never` (same as fusion-freecad).
 - **`checks`:**
   - unit tests and integration tests (kicad-cli on fixture projects, in the sandbox);
-  - a NixOS VM test (guictl-style `runNixOSTest`) that starts a Wayland/X session, launches `pcbnew` on a fixture with the API enabled, and runs the `tests/live` suite over IPC.
+  - a NixOS VM test (`runNixOSTest`) that starts a sway session, launches `pcbnew` on a demo with the API enabled, and drives the installed server over MCP stdio.
 
 ---
 
@@ -827,7 +866,7 @@ Each phase ends with tests and an updated tool list.
 | 3 | **Live PCB (IPC)**, done 2026-12-14 | The `pcb_` read/placement/routing/copper/mechanical/view tools, `screenshot` view mode on the live board (visible layers, selection crop) and window mode (KDE/wlroots/GNOME/X11 backends), commits and undo, verify-after-write, DRC via a temp copy and marker injection, offline file fallback for basic edits | 1.5–2 weeks |
 | 4 | **Schematic editing**, done 2026-12-14 | Symbol placement (lib cache, instances, hierarchy paths), label-based `sch_connect`, wires/power/no-connect, bulk fields, annotate, replace, sheets; netlist-verified | 2 weeks |
 | 5 | **Libraries**, done 2026-12-15 | `sym_` create/edit with auto-layout and the pin-table importer; `fp_` IPC-7351 generators; lib table management; symbol↔footprint check | 1.5 weeks |
-| 6 | **Flow glue** | `pcb_update_from_schematic` (chosen in phase 0), `prj_check_portable`/`prj_make_portable`, design blocks (`block_*`), `pcb_replicate_layout`, `lib_import_lcsc`/`lib_import_zip`, fab DRC rule presets, `sch_simulate` (ngspice), Freerouting (DSN → SES → IPC commit), `fab_package` presets, parts sourcing, current-capacity and impedance checks on a real board (all done 2026-12-16); still open: the HM module with API enablement, the VM live test | 1.5 weeks |
+| 6 | **Flow glue** | `pcb_update_from_schematic` (chosen in phase 0), `prj_check_portable`/`prj_make_portable`, design blocks (`block_*`), `pcb_replicate_layout`, `lib_import_lcsc`/`lib_import_zip`, fab DRC rule presets, `sch_simulate` (ngspice), Freerouting (DSN → SES → IPC commit), `fab_package` presets, parts sourcing, current-capacity and impedance checks on a real board, the HM module with API enablement, the VM live test (all done 2026-12-16) | 1.5 weeks |
 | 7 | **Review + extras** | `review_*`, KiKit panelization, iBOM, SKiDL import, the kicad skill, README | ongoing |
 | 8 | **KiCad 11** | Switch schematic, library and project-open to IPC behind the same tools; add the headless `api-server` (live PCB tools then work without a GUI); drop the SWIG helper | when 11 ships (2027) |
 
