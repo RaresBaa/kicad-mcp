@@ -263,3 +263,33 @@ def test_review_report(app, demo):
     esd = call(app, "review_esd", project=p, connectors=["J1"])
     assert esd["connectors"][0]["unprotected"] == ["/PC-CLOCK-OUT", "/PC-DATA-IN",
                                                     "/PC-DATA-OUT", "/VPP_ON"]
+
+
+def test_fab_ibom(app, demo):
+    if not shutil.which("generate_interactive_bom"):
+        pytest.skip("InteractiveHtmlBom not installed")
+    d = demo("pic_programmer")
+    r = call(app, "fab_ibom", board=str(d / "pic_programmer.kicad_pcb"), exclude=["J*"])
+    html = d / "bom" / "pic_programmer-ibom.html"
+    assert r["html"] == str(html) and html.stat().st_size > 50_000
+    assert r["columns"][:2] == ["Value", "Footprint"]
+    assert r["bom_lines"] > 10 and r["parts"] > 40 and r["bottom"] == 0
+    assert "J1" in r["left_out"] and r["nets"] > 20
+
+
+def test_fab_panelize(app, demo):
+    if not shutil.which("kikit"):
+        pytest.skip("KiKit not installed")
+    d = demo("pic_programmer")
+    r = call(app, "fab_panelize", board=str(d / "pic_programmer.kicad_pcb"), rows=1, cols=2,
+             label="{boardTitle}")
+    out = d / "panel" / "pic_programmer-panel.kicad_pcb"
+    assert r["panel"] == str(out) and out.is_file() and r["boards"] == 2
+    assert not (d / "panel" / "~pic_programmer-panel.kicad_pro.lck").exists()
+    assert (d / "panel" / "pic_programmer-panel.kikit.json").is_file()
+    w, h = r["size_mm"]
+    assert 300 < w < 340 and 100 < h < 125
+    assert r["drc"]["new_in_panel"] == {}
+    with pytest.raises(Exception, match="replace the board"):
+        call(app, "fab_panelize", board=str(d / "pic_programmer.kicad_pcb"),
+             output=str(d / "pic_programmer.kicad_pcb"))

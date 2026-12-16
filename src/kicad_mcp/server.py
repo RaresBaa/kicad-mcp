@@ -106,7 +106,11 @@ parts such as connectors out. Results give statistics per probe and a plot.
 
 Fabrication: prj_fab_rules makes DRC check against a fab's published limits (jlcpcb,
 pcbway, oshpark); fab_package runs DRC, then zips Gerbers and drill files, and with
-assembly=true writes the BOM and placement files in the fab's columns. Sharing a
+assembly=true writes the BOM and placement files in the fab's columns.
+fab_panelize makes a panel (KiKit: mousebites or V-cuts, rails, fiducials, tooling
+holes) as a separate .kicad_pcb and lists DRC errors the panel adds; fab_package then
+works on it. fab_ibom writes an interactive HTML BOM for hand assembly (open=true shows
+it to the user). Sharing a
 project: prj_check_portable lists what it needs from outside its folder (custom
 global libraries, 3D models by absolute path); prj_make_portable copies those into
 project libraries; prj_archive zips the project.

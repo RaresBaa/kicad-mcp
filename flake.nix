@@ -12,10 +12,11 @@
       mkPackages = pkgs:
         let
           kicad-python = pkgs.python3.pkgs.callPackage ./nix/kicad-python.nix { };
-          kicad-mcp = pkgs.callPackage ./nix/package.nix { inherit kicad-python; };
+          kikit = pkgs.callPackage ./nix/kikit.nix { };
+          kicad-mcp = pkgs.callPackage ./nix/package.nix { inherit kicad-python kikit; };
         in
         {
-          inherit kicad-python kicad-mcp;
+          inherit kicad-python kikit kicad-mcp;
           default = kicad-mcp;
         };
     in
@@ -32,6 +33,7 @@
       overlays.default = final: prev: {
         kicad-mcp = final.callPackage ./nix/package.nix {
           kicad-python = final.python3.pkgs.kicad-python-ipc;
+          kikit = final.callPackage ./nix/kikit.nix { };
         };
         pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
           (pyfinal: pyprev: {
@@ -46,12 +48,12 @@
 
       devShells = forAllSystems (pkgs:
         let
-          kicad-python = self.packages.${pkgs.stdenv.hostPlatform.system}.kicad-python;
+          inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) kicad-python kikit;
           python = pkgs.python3.withPackages (p: [ p.mcp p.jeepney kicad-python p.pytest p.hatchling ]);
         in
         {
           default = pkgs.mkShell {
-            packages = [ python pkgs.kicad pkgs.librsvg pkgs.poppler-utils pkgs.freerouting pkgs.easyeda2kicad pkgs.ngspice pkgs.xvfb-run pkgs.xwininfo pkgs.imagemagick pkgs.uv ];
+            packages = [ python pkgs.kicad pkgs.librsvg pkgs.poppler-utils pkgs.freerouting pkgs.easyeda2kicad pkgs.ngspice pkgs.interactive-html-bom kikit pkgs.xvfb-run pkgs.xwininfo pkgs.imagemagick pkgs.uv ];
             env.UV_PYTHON_DOWNLOADS = "never";
             shellHook = ''export PYTHONPATH="$PWD/src''${PYTHONPATH:+:$PYTHONPATH}"'';
           };
@@ -68,7 +70,7 @@
             {
               nativeBuildInputs = [
                 (pkgs.python3.withPackages (p: [ p.mcp p.jeepney packages.kicad-python p.pytest ]))
-                pkgs.kicad pkgs.librsvg pkgs.poppler-utils pkgs.xvfb-run pkgs.xwininfo pkgs.imagemagick
+                pkgs.kicad pkgs.librsvg pkgs.poppler-utils pkgs.interactive-html-bom packages.kikit pkgs.xvfb-run pkgs.xwininfo pkgs.imagemagick
               ];
             } ''
             export HOME=$TMPDIR

@@ -330,8 +330,8 @@ Names are indicative.
 - `fab_package(preset=jlcpcb|pcbway|oshpark|generic, out_dir)`: Gerbers + drill + map + pos + BOM (in the fab's column format) + zip. It runs DRC first and refuses to package on errors unless `force` is set.
 - `fab_export(kind, …)`: individual kicad-cli exports (IPC-2581, ODB++, STEP, GLB, PDF, IPC-D-356, stats).
 - `fab_jobset_run(file)`.
-- `fab_panelize(…)` (KiKit, phase 7).
-- `fab_ibom` (InteractiveHtmlBom, phase 7).
+- `fab_panelize(…)` (KiKit, done 2026-12-16).
+- `fab_ibom` (InteractiveHtmlBom, done 2026-12-16).
 
 ### Sourcing (`parts_`), full profile
 - `parts_search(query|mpn)` via jlcsearch (no key), and `parts_lcsc(code)` for stock, price, basic/extended and package.
@@ -828,6 +828,38 @@ Three problems that come up again and again in real projects.
   27 s in the s-expression parser; that cost is shared with every file-based board
   tool and is worth a look.
 
+### Phase 7, second part as built (panels and the interactive BOM), 2026-12-16
+- `fab_panelize`:
+  - Builds a KiKit preset from a few options: rows/cols, mousebites (tabs per side,
+    width, 1 mm mill radius on inner corners) or V-cuts (full tabs, no gap), rails
+    top/bottom or left/right or a frame, 3 fiducials and 3 tooling holes (1.152 mm)
+    centred in the rails, a label, a rotation.
+  - A preset file and raw KiKit options per section layer on top.
+  - Runs `kikit panelize` in a child process (it drives the SWIG pcbnew module).
+    Found as `kikit`, `$KICAD_MCP_KIKIT`, or `kikit.ui` importable from KiCad's
+    Python.
+  - Writes the panel as its own .kicad_pcb with the complete preset next to it
+    (.kikit.json). Removes the project lock KiKit leaves behind; refuses to write
+    over the board or a panel open in KiCad.
+  - Reports the size (kicad-cli stats) and, by default, the DRC error types the
+    panel adds over N copies of the board. Courtyard overlaps between copies
+    (parts over the edge) get a hint.
+  - nixpkgs' kikit depends on pybars3, which is flagged insecure. The package here
+    overrides it without pybars3 (used only by `kikit present`) and OpenSCAD (3D
+    stencils), and puts it on the server's PATH (`withKikit`).
+  - KiKit 1.8.1 works with KiCad 10.0.8: a 2×2 panel of pic_programmer takes about
+    2 s.
+- `fab_ibom`:
+  - Runs InteractiveHtmlBom headless (`INTERACTIVE_HTML_BOM_NO_DISPLAY`, so no
+    display is needed), uncompressed, so the result can read back the embedded data.
+  - Reports BOM lines, parts per side, the parts left out (DNP or excluded from the
+    BOM) and the net count.
+  - Columns default to Value, Footprint and up to two part-number fields found on
+    the board.
+  - Found as `generate_interactive_bom`, `$KICAD_MCP_IBOM` (a launcher or the .py),
+    or the plugin installed by KiCad's plugin manager, run with KiCad's Python.
+  - `open=true` shows the page to the user.
+
 ### Parts, rules and simulation, added 2026-12-14
 - **Personal library:** a `KICAD_MCP_USER_LIB` setting (for example `~/kicad-libs`, kept in
   git) that imports, blocks and generated parts go to, registered in KiCad's global lib
@@ -845,8 +877,8 @@ Three problems that come up again and again in real projects.
 - `sch_simulate(analysis=op|tran|ac|dc, …)` exports a SPICE netlist with kicad-cli, runs
   ngspice in batch mode and returns node values, or traces as numbers and a plot. Parts
   without a SPICE model are listed rather than guessed.
-- `fab_export(kind=step)` output is meant for the FreeCAD MCP (enclosure work); KiKit
-  panelization and the interactive HTML BOM (opened with show_user) stay in phase 7.
+- `fab_export(kind=step)` output is meant for the FreeCAD MCP (enclosure work). KiKit
+  panelization and the interactive HTML BOM were done in phase 7 (2026-12-16).
 
 ### Design review (`review_`), phase 7, ideas from kicad-happy (done 2026-12-16)
 - `review_power_tree` (regulators, Vout from feedback dividers, loads).
@@ -921,7 +953,7 @@ Each phase ends with tests and an updated tool list.
 | 4 | **Schematic editing**, done 2026-12-14 | Symbol placement (lib cache, instances, hierarchy paths), label-based `sch_connect`, wires/power/no-connect, bulk fields, annotate, replace, sheets; netlist-verified | 2 weeks |
 | 5 | **Libraries**, done 2026-12-15 | `sym_` create/edit with auto-layout and the pin-table importer; `fp_` IPC-7351 generators; lib table management; symbol↔footprint check | 1.5 weeks |
 | 6 | **Flow glue** | `pcb_update_from_schematic` (chosen in phase 0), `prj_check_portable`/`prj_make_portable`, design blocks (`block_*`), `pcb_replicate_layout`, `lib_import_lcsc`/`lib_import_zip`, fab DRC rule presets, `sch_simulate` (ngspice), Freerouting (DSN → SES → IPC commit), `fab_package` presets, parts sourcing, current-capacity and impedance checks on a real board, the HM module with API enablement, the VM live test (all done 2026-12-16) | 1.5 weeks |
-| 7 | **Review + extras** | `review_*` (done 2026-12-16), KiKit panelization, iBOM, SKiDL import, the kicad skill, README | ongoing |
+| 7 | **Review + extras** | `review_*`, KiKit panelization, iBOM (done 2026-12-16); SKiDL import, the kicad skill, README | ongoing |
 | 8 | **KiCad 11** | Switch schematic, library and project-open to IPC behind the same tools; add the headless `api-server` (live PCB tools then work without a GUI); drop the SWIG helper | when 11 ships (2027) |
 
 The first useful release is after phase 2: read-only, checks, renders and calculators. Phase 3 adds live PCB work.

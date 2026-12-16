@@ -1,5 +1,6 @@
 # kicad-mcp, wrapped so kicad-cli, rsvg-convert, poppler (PDF text and page images)
-# freerouting, easyeda2kicad (LCSC part import) and ngspice (simulation) are found.
+# freerouting, easyeda2kicad (LCSC part import), ngspice (simulation),
+# InteractiveHtmlBom and KiKit (panels) are found.
 # They are *suffixed* to PATH so a user's own KiCad wins: kicad-cli must match the
 # KiCad version the GUI runs.
 {
@@ -11,9 +12,12 @@
   freerouting,
   easyeda2kicad,
   ngspice,
+  interactive-html-bom,
+  kikit,
   makeWrapper,
   kicad-python,
   withFreerouting ? true,
+  withKikit ? true,
 }:
 python3.pkgs.buildPythonApplication {
   pname = "kicad-mcp";
@@ -45,7 +49,7 @@ python3.pkgs.buildPythonApplication {
   enabledTestPaths = [ "tests/unit" ];
 
   makeWrapperArgs = [
-    "--suffix" "PATH" ":" (lib.makeBinPath ([ kicad librsvg poppler-utils easyeda2kicad ngspice ] ++ lib.optional withFreerouting freerouting))
+    "--suffix" "PATH" ":" (lib.makeBinPath ([ kicad librsvg poppler-utils easyeda2kicad ngspice interactive-html-bom ] ++ lib.optional withFreerouting freerouting ++ lib.optional withKikit kikit))
     "--set-default" "KICAD_MCP_PCBNEW_PYTHON" "${python3.withPackages (p: [ p.kicad ])}/bin/python3"
   ];
 
