@@ -126,6 +126,13 @@ pcb_check_current_capacity flags tracks and vias too thin for each net's current
 pcb_check_impedance gives Z0 and the Zdiff of routed pairs from the stackup, against
 targets named in the net class (e.g. '90ohm') or given.
 
+Design review: review_report runs ERC, DRC, schematic/board parity and the review
+checks in one call and gives each a verdict (PASS, WARN, FAIL, UNVERIFIED) with what
+produced it. review_power_tree (regulators, rails and Vout from dividers; pass vref
+from the datasheet), review_decoupling, review_missing, review_esd and
+review_silkscreen give the detail. They are heuristics on names and pin types: check
+a WARN before acting on it.
+
 Errors come back as {"error": {"code", "message", "hint"}}; follow the hint.
 Editing the KiCad files directly is allowed when no tool fits, but never while the
 file is open in KiCad (prj_info lists open files).
@@ -180,11 +187,11 @@ class App:
 def build_app(config: Config) -> App:
     app = App(config)
     from .tools import (blocks, calc, datasheet, fab, lib_edit, lib_import, library, parts, pcb,
-                        pcb_check, pcb_live, pcb_replicate, pcb_route, pcb_sync, portable, project, sch_edit,
-                        schematic, screenshot, simulate, status)
+                        pcb_check, pcb_live, pcb_replicate, pcb_route, pcb_sync, portable, project, review,
+                        sch_edit, schematic, screenshot, simulate, status)
     for module in (status, project, portable, schematic, sch_edit, simulate, pcb, pcb_check, pcb_live, pcb_sync,
                    pcb_route, pcb_replicate, blocks, library, lib_edit, lib_import, fab, parts,
-                   screenshot, calc, datasheet):
+                   review, screenshot, calc, datasheet):
         module.register(app)
     return app
 

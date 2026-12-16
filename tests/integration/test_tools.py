@@ -245,3 +245,21 @@ def test_board_checks_on_a_real_board(app, demo):
     assert z["checked"] == {"nets": 0, "pairs": 1}
     with pytest.raises(Exception, match="not_found"):
         call(app, "pcb_check_impedance", board=board, net_class="75ohm")
+
+
+def test_review_report(app, demo):
+    p = str(demo("pic_programmer"))
+    tree = call(app, "review_power_tree", project=p)
+    by = {c["ref"]: c for c in tree["converters"]}
+    assert by["U3"]["vout"] == 5.0 and by["U3"]["output"] == "VCC"
+    assert by["U4"]["type"] == "boost" and by["U4"]["output"] == "VPP"
+    assert "connector P1 (via D1)" in tree["tree"][0]
+    rep = call(app, "review_report", project=p)
+    verdicts = {c["check"]: c["verdict"] for c in rep["checks"]}
+    assert list(verdicts) == ["erc", "drc", "parity", "missing", "power_tree", "decoupling",
+                              "esd", "silkscreen"]
+    assert verdicts["parity"] == "PASS" and verdicts["decoupling"] == "WARN"
+    assert rep["verdict"] in ("WARN", "FAIL") and rep["board_source"] == "file"
+    esd = call(app, "review_esd", project=p, connectors=["J1"])
+    assert esd["connectors"][0]["unprotected"] == ["/PC-CLOCK-OUT", "/PC-DATA-IN",
+                                                    "/PC-DATA-OUT", "/VPP_ON"]

@@ -774,6 +774,60 @@ Three problems that come up again and again in real projects.
   Wayland window grab. The run takes under a minute; the VM's screen is kept as
   `pcbnew.png` in the output.
 
+### Phase 7, first part as built (design review), 2026-12-16
+- Six read tools over KiCad's netlist (and the board where distances matter). Each
+  returns a verdict (PASS, WARN, FAIL, UNVERIFIED), the source that produced it, and
+  findings with a severity (INFO findings never change the verdict).
+- `review_power_tree`:
+  - Finds regulators and load switches from pin names and types (VIN/VOUT/FB/ADJ/SW,
+    power_in/power_out) and part names.
+  - Follows the switch node through the inductor (buck), or through the inductor and
+    the catch diode (boost). An auto-named output net reaches its rail through one
+    inductor, ferrite, jumper or 0 Ω link.
+  - Vout comes from the part name (78xx, -3.3, 3V3) or the feedback divider: FB is
+    ground-referenced; ADJ is LM317-style at 1.25 V.
+  - Without `vref` it gives the Vref the rail's name implies, and names it when it is
+    a usual value (0.6 V, 0.8 V, …); the check then stays UNVERIFIED.
+  - FAIL when Vout disagrees with the rail's name by more than 5 %. WARN for a linear
+    regulator above its input or with under 0.3 V headroom.
+  - Rails show where they come from: a converter, a connector (also through a series
+    diode, fuse or filter), or a part's power output pin. The result includes a text
+    tree.
+- `review_decoupling`:
+  - Capacitors to ground on each IC supply pin's rail.
+  - With the board, the distance from each supply pad to the nearest such capacitor
+    (default limit 5 mm; live board when open).
+  - Notes rails without a bulk capacitor (≥ 1 µF), and rails with more ICs than
+    capacitors.
+- `review_missing`:
+  - Unannotated parts, parts without a footprint (INFO when the project has no board;
+    simulation sources skipped), parts without a value, and R/C/L still carrying the
+    library default.
+  - BOM parts without a part number, only when some part has one (MPN, LCSC, P/N, …).
+  - Unconnected pins without a no-connect flag (kicad-cli marks flagged pins
+    `+no_connect`); connector pins are counted separately.
+  - Nets that reach a single pin.
+- `review_esd`:
+  - For each connector (or the ones given), the nets with no TVS/ESD part on them,
+    either directly or behind one series resistor or ferrite. Protection parts are
+    recognised by name.
+  - Shield and mounting pins are skipped; DNP connectors give INFO.
+- `review_silkscreen`:
+  - References and silk text below a height and stroke (default 0.8 / 0.15 mm), and
+    footprints without a reference on silk.
+  - KiCad's silk DRC types.
+  - Graphics footprints (logos, kibuzzard labels with a shrunken reference) are
+    skipped.
+- `review_report`:
+  - ERC, then one DRC run with parity (split into drc and parity), missing, power
+    tree, decoupling, ESD and silkscreen.
+  - The overall verdict is the worst check. A check that cannot run gives
+    UNVERIFIED with the reason, so the report always completes.
+- Swept over every KiCad demo without errors. The review checks take under a second
+  even on the Jetson baseboard. Loading that 1,125-footprint board file takes about
+  27 s in the s-expression parser; that cost is shared with every file-based board
+  tool and is worth a look.
+
 ### Parts, rules and simulation, added 2026-12-14
 - **Personal library:** a `KICAD_MCP_USER_LIB` setting (for example `~/kicad-libs`, kept in
   git) that imports, blocks and generated parts go to, registered in KiCad's global lib
@@ -794,7 +848,7 @@ Three problems that come up again and again in real projects.
 - `fab_export(kind=step)` output is meant for the FreeCAD MCP (enclosure work); KiKit
   panelization and the interactive HTML BOM (opened with show_user) stay in phase 7.
 
-### Design review (`review_`), phase 7, ideas from kicad-happy
+### Design review (`review_`), phase 7, ideas from kicad-happy (done 2026-12-16)
 - `review_power_tree` (regulators, Vout from feedback dividers, loads).
 - `review_decoupling` (caps per IC power pin, distance on the PCB).
 - `review_missing` (no footprint, no value, no MPN, unconnected pins, single-pin nets).
@@ -867,7 +921,7 @@ Each phase ends with tests and an updated tool list.
 | 4 | **Schematic editing**, done 2026-12-14 | Symbol placement (lib cache, instances, hierarchy paths), label-based `sch_connect`, wires/power/no-connect, bulk fields, annotate, replace, sheets; netlist-verified | 2 weeks |
 | 5 | **Libraries**, done 2026-12-15 | `sym_` create/edit with auto-layout and the pin-table importer; `fp_` IPC-7351 generators; lib table management; symbol↔footprint check | 1.5 weeks |
 | 6 | **Flow glue** | `pcb_update_from_schematic` (chosen in phase 0), `prj_check_portable`/`prj_make_portable`, design blocks (`block_*`), `pcb_replicate_layout`, `lib_import_lcsc`/`lib_import_zip`, fab DRC rule presets, `sch_simulate` (ngspice), Freerouting (DSN → SES → IPC commit), `fab_package` presets, parts sourcing, current-capacity and impedance checks on a real board, the HM module with API enablement, the VM live test (all done 2026-12-16) | 1.5 weeks |
-| 7 | **Review + extras** | `review_*`, KiKit panelization, iBOM, SKiDL import, the kicad skill, README | ongoing |
+| 7 | **Review + extras** | `review_*` (done 2026-12-16), KiKit panelization, iBOM, SKiDL import, the kicad skill, README | ongoing |
 | 8 | **KiCad 11** | Switch schematic, library and project-open to IPC behind the same tools; add the headless `api-server` (live PCB tools then work without a GUI); drop the SWIG helper | when 11 ships (2027) |
 
 The first useful release is after phase 2: read-only, checks, renders and calculators. Phase 3 adds live PCB work.
